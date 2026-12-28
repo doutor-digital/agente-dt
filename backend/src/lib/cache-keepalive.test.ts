@@ -105,6 +105,17 @@ test('keepalive SEM a chave da frente: só o modelo da unidade, ócio de qualque
   assert.equal(f.chamadas[0].corteEsperado, true);
 });
 
+test('keepalive com o Sonnet 5.5 na unidade: aquece o modelo da unidade (ócio de qualquer chamada) e NUNCA a frente, mesmo com a chave do piloto ligada', async () => {
+  const f = depsFalsas(() => haMin(50));
+  const u = { ...unidade(), anthropicModel: 'claude-sonnet-5-5' } as Unit;
+  const aquecidos = await comChave(ARAGUAINA, () => aquecerUnidade(u, f.deps));
+  assert.equal(aquecidos.length, 1);
+  assert.deepEqual(f.perguntas, [null], 'sem frente o ócio é o de qualquer chamada anthropic da unidade, como antes');
+  assert.deepEqual(f.chamadas[0].model, { quem: 'unidade' });
+  assert.equal(f.chamadas[0].corteEsperado, true);
+  assert.ok(!JSON.stringify(f.chamadas[0].messages[0].content).includes('Encaminhamento interno'), 'sem a nota da frente');
+});
+
 test('keepalive com a chave LIGADA mas fora das unidades do piloto: igual a sem a chave', async () => {
   const f = depsFalsas(() => haMin(50));
   const aquecidos = await comChave('*', () => aquecerUnidade(unidade('doutor-hernia-salto'), f.deps));

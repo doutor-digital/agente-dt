@@ -10,6 +10,8 @@
  * alimenta o guardrail de preço (`agent/guardrail.ts`): o valor da oferta não é "fora do catálogo".
  */
 
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
+
 /** O que o prompt precisa saber de uma oferta vigente para um paciente. */
 export interface OfertaVigente {
   campanha: string;
@@ -28,7 +30,7 @@ function haQuantoTempo(enviadoEm: Date, agora: Date): string {
 }
 
 /** O bloco do prompt. Vazio quando não há oferta vigente: quem não recebeu o disparo não ganha bloco nenhum. */
-export function renderOfertaDaCampanha(o: OfertaVigente | null | undefined, agora: Date = new Date()): string {
+export function renderOfertaDaCampanha(o: OfertaVigente | null | undefined, agora: Date = new Date(), slug?: string | null): string {
   const oferta = o ? semMarca(o.oferta) : '';
   if (!o || !oferta) return '';
   const enviado = semMarca(o.textoEnviado);
@@ -41,7 +43,7 @@ export function renderOfertaDaCampanha(o: OfertaVigente | null | undefined, agor
     oferta,
     '',
     '- Se ele perguntar de valor, prazo ou condição da proposta, responda com ESTES números e condições.',
-    '- NUNCA invente outro preço, desconto, parcelamento, brinde ou prazo. O que a oferta não diz, você não promete: diga que vai confirmar com a equipe.',
+    fraseDaUnidade(slug, 'oferta-da-campanha'),
     '- A oferta não troca o roteiro da unidade (dor, consulta, agenda): ela só diz o que a clínica propôs a ele.',
     '- Se a oferta e a ficha de preços divergirem para o mesmo serviço, vale a oferta enquanto estiver dentro do prazo e das condições escritas acima; fora deles, vale a ficha.',
     '</oferta_da_campanha>',

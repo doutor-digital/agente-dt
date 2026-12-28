@@ -29,6 +29,11 @@ async function montar() {
     const { PreviaCentralDaIA } = await import('./previa/central-ia.tsx');
     raiz = <PreviaCentralDaIA />;
   }
+  // Idem para o Checklist da clínica: JSON local gerado pelo conferir-checklist.ts (só leitura).
+  if (import.meta.env.DEV && window.location.pathname.startsWith('/__previa/checklist')) {
+    const { PreviaChecklist } = await import('./previa/checklist.tsx');
+    raiz = <PreviaChecklist />;
+  }
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <ThemeProvider>

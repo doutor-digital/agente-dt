@@ -521,7 +521,7 @@ export async function abrirTarefaParaEquipe(args: {
   leadId: number;
   kommo: Pick<KommoClient, 'createTask' | 'getLead'>;
   recorder: Pick<TraceRecorder, 'step'>;
-  motivo: 'comprovante' | 'desmarcada' | 'insistiu_na_clinica' | 'cadastro_duplicado' | 'agenda_sem_conferir' | 'conferir_extrato' | 'comprovante_recusado' | 'anexo_nao_lido' | 'sinal_pix_falhou' | 'sinal_pix_sem_registro' | 'sinal_incerto' | 'sinal_em_andamento' | 'confirmacao_sem_marcar';
+  motivo: 'comprovante' | 'desmarcada' | 'insistiu_na_clinica' | 'cadastro_duplicado' | 'agenda_sem_conferir' | 'agenda_recusada' | 'conferir_extrato' | 'comprovante_recusado' | 'anexo_nao_lido' | 'sinal_pix_falhou' | 'sinal_pix_sem_registro' | 'sinal_incerto' | 'sinal_em_andamento' | 'confirmacao_sem_marcar';
   dedupe?: Dedupe;
   agora?: () => number;
   /** Avisa o João quando a tarefa não saiu: o paciente já ouviu "a equipe confirma em 1 hora". */
@@ -543,7 +543,7 @@ export async function abrirTarefaParaEquipe(args: {
 }): Promise<'criada' | 'repetida' | 'falhou'> {
   const { slug, unitId, leadId, kommo, recorder, motivo } = args;
   const dedupe = args.dedupe ?? { avisoRecente, marcarAviso };
-  const chaveBase = { comprovante: 'comprovante_so_equipe', desmarcada: 'consulta_desmarcada_afirmada', insistiu_na_clinica: 'taxa_insistiu_na_clinica', cadastro_duplicado: 'cadastro_possivel_duplicado', agenda_sem_conferir: 'agenda_horario_sem_conferir', conferir_extrato: 'conferir_extrato', comprovante_recusado: 'comprovante_nao_aceito', anexo_nao_lido: 'anexo_nao_lido', sinal_pix_falhou: 'sinal_pix_falhou', sinal_pix_sem_registro: 'sinal_pix_sem_registro', sinal_incerto: 'sinal_incerto', sinal_em_andamento: 'sinal_em_andamento', confirmacao_sem_marcar: 'confirmacao_padronizada_sem_marcar' }[motivo];
+  const chaveBase = { comprovante: 'comprovante_so_equipe', desmarcada: 'consulta_desmarcada_afirmada', insistiu_na_clinica: 'taxa_insistiu_na_clinica', cadastro_duplicado: 'cadastro_possivel_duplicado', agenda_sem_conferir: 'agenda_horario_sem_conferir', agenda_recusada: 'agenda_marcacao_recusada', conferir_extrato: 'conferir_extrato', comprovante_recusado: 'comprovante_nao_aceito', anexo_nao_lido: 'anexo_nao_lido', sinal_pix_falhou: 'sinal_pix_falhou', sinal_pix_sem_registro: 'sinal_pix_sem_registro', sinal_incerto: 'sinal_incerto', sinal_em_andamento: 'sinal_em_andamento', confirmacao_sem_marcar: 'confirmacao_padronizada_sem_marcar' }[motivo];
   const chave = args.chaveExtra ? `${chaveBase}:${args.chaveExtra}` : chaveBase;
   try {
     if (await dedupe.avisoRecente(unitId, leadId, chave, args.janelaMs ?? (motivo === 'comprovante' || motivo === 'comprovante_recusado' || motivo === 'anexo_nao_lido' ? JANELA_COMPROVANTE_MS : undefined))) return 'repetida';
@@ -564,6 +564,8 @@ export async function abrirTarefaParaEquipe(args: {
       desmarcada: `CONFERIR CONSULTA · ${slug}${quem} · a consulta está DESMARCADA no CRM e o paciente respondeu como se estivesse marcada. A IA não confirmou: falar com ele e remarcar em até 1 h.`,
       insistiu_na_clinica: `FALAR COM O PACIENTE · ${slug}${quem} · reserva com taxa: ele já recebeu a chave Pix e INSISTE em pagar só na clínica. Sem o comprovante da taxa o horário NÃO está garantido: falar com ele em até 1 h.`,
       cadastro_duplicado: `CONFERIR CADASTRO · ${slug}${quem} · há outro cadastro na franquia com o MESMO telefone e nome parecido (talvez a mesma pessoa em dobro, talvez parente) que já tem consulta marcada. A IA NÃO juntou os cadastros nem usou o do outro: confirmar quem é e, se for a mesma pessoa, manter uma só consulta.`,
+      // a clínica recusou a marcação duas vezes seguidas, ou não respondeu com clareza (a consulta pode existir): motivo e chave PRÓPRIOS (a chave de `agenda_sem_conferir` já podia estar marcada para o mesmo horário e calaria esta tarefa)
+      agenda_recusada: `MARCAÇÃO RECUSADA · ${slug}${quem} · a clínica não aceitou, ou não confirmou com clareza, a marcação do horário que o paciente escolheu (veja o detalhe). A IA parou, não prometeu retorno nem prazo e passou a conversa para a equipe: conferir na agenda da clínica se a consulta existe (para não marcar em dobro) e falar com o paciente por aqui (a tarefa vence em 1 h).`,
       agenda_sem_conferir: `CONFERIR HORÁRIO · ${slug}${quem} · o paciente pediu um horário que aparece ocupado e a IA não conseguiu conferir se é a consulta DELE (cadastro em dobro ou a franquia não respondeu). A IA não marcou nem ofereceu outro horário e disse que a equipe confirma e responde por aqui: confirmar com ele (a tarefa vence em 1 h).`,
       // A frase inteira vem de quem abre (leva valor, nome e horário da consulta): ver comprovante-da-taxa.ts.
       conferir_extrato: `CONFERIR NO EXTRATO · ${slug}${quem} · consulta JÁ lançada pela IA com base no comprovante.`,
@@ -596,6 +598,7 @@ export async function abrirTarefaParaEquipe(args: {
     // Quem promete é o motivo. «horário»: a IA só promete se a tarefa saiu (senão foi instruída a NÃO prometer). «cadastro»: a
     // IA não promete nada por causa dela; só a equipe não saberá do cadastro em dobro. Os demais: o paciente já ouviu «em até 1 hora».
     const textoDaFalha: Partial<Record<typeof motivo, string>> = {
+      agenda_recusada: `a tarefa «marcação recusada» NÃO saiu (lead ${leadId}): ${erro}. A IA passou a conversa para a equipe sem prometer prazo e a clínica não aceitou (ou não confirmou) a marcação: avisar a equipe à mão e conferir na agenda se a consulta existe.`,
       agenda_sem_conferir: `a tarefa de conferir o HORÁRIO NÃO saiu (lead ${leadId}): ${erro}. A IA foi instruída a não prometer retorno da equipe nesse caso; ainda assim o paciente ficou sem resposta sobre o horário: avisar a equipe à mão.`,
       cadastro_duplicado: `a tarefa de conferir o CADASTRO em dobro NÃO saiu (lead ${leadId}): ${erro}. A IA não prometeu nada por causa dela, mas a equipe não sabe do outro cadastro: avisar à mão.`,
       anexo_nao_lido: `a tarefa «ver anexo» (imagem/PDF que o servidor não conseguiu ler) não saiu (lead ${leadId}): ${erro}. O paciente pode ter mandado o comprovante e ninguém da equipe sabe: avisar à mão.`,

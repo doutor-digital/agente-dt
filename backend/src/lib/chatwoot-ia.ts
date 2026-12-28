@@ -21,6 +21,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Request, Response } from 'express';
 import type { Unit } from '@prisma/client';
 import { logger } from './logger.js';
+import { ETIQUETA_LEMBRETE, eventoDePrimeiraFala } from './chatwoot-lembrete-marca.js';
 import { ehDeSemente } from './modo-demonstracao.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
@@ -31,7 +32,8 @@ import { FERRAMENTAS_QUE_GRAVAM } from './chatwoot-um-cerebro.js';
 import { ultimaSaidaDaConversa, type UltimaSaida } from './chatwoot-trava-horario.js';
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
 import { regraDaEquipe } from './equipe-entrou.js';
-import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, opcoesDaPausaDoAviso, pausar, portaDaPausaDoChatwoot, reativar, comVoltaPorAnuncio, reativarPorAnuncioNovo, resolverFicaComAEquipe, type PortaDaPausa } from './chatwoot-pausa.js';
+import { herdarPausaDoContato, pausaDoContatoLigada, pausarPorHeranca, portaDaPausaEmFila } from './chatwoot-pausa-do-contato.js';
+import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, opcoesDaPausaDoAviso, robosDaConta, pausar, portaDaPausaDoChatwoot, reativar, comVoltaPorAnuncio, reativarPorAnuncioNovo, resolverFicaComAEquipe, type PortaDaPausa } from './chatwoot-pausa.js';
 import { aplicarResolucao, eventoDeResolucao, portasDoResolver, type PortasDoResolver } from './chatwoot-resolver.js';
 import { aplicarReferralDoKapso, mensagemParaConsultar, type ReferralDoKapso } from './kapso-referral.js';
 import { etiquetarAnuncio, falaParaFormulario, portasDaOrigem, portasDoFormulario, preencherFormulario, preencherOrigem, type PortasDaOrigem, type PortasDoFormulario } from './chatwoot-origem.js';
@@ -54,12 +56,12 @@ import { confereCartaoNoKommo, kommoCortado, kommoNaoAtendeCaixa, tratamentoNaFr
 import { consultarFranquia } from './paciente-em-tratamento.js';
 import { agendarIndice } from './franquia-indice-telefones.js';
 import { foraDoHorarioDaIa } from './chatwoot-horario-da-ia.js';
-import { AVISO_DE_PRECO_SEGURADO, textoDosValores } from './chatwoot-preco-unico.js';
+import { avisoDePrecoSegurado, textoDosValores } from './chatwoot-preco-unico.js';
 import { dataPorExtenso } from './feriados.js';
 import { conferirSofiaParou, DESFECHOS_QUE_PARAM, estadoDoAlerta, minutosDoAlerta, retomarDoRegistro, type EventoDoRegistro } from './chatwoot-sofia-parou.js';
 import type { CartaoNoKommo } from './chatwoot-cartao-kommo.js';
 import { juntarCartaoAntesDeLer } from './chatwoot-cartao-unico.js';
-import { portaDoChatwoot, type ConversaLida, type PortaDoChatwoot } from './chatwoot-porta.js';
+import { mudarEtiquetas, portaDoChatwoot, type ConversaLida, type PortaDoChatwoot } from './chatwoot-porta.js';
 import { estadoDoJaRespondido, ID_JA_RESPONDIDO, jaRespondidoDaConversa, TOTAL_DE_TEMAS } from './chatwoot-ja-respondido.js';
 import { contextoDoPaciente, ID_CONTEXTO, portaDoContextoNoChatwoot, TAMANHO_DA_PAGINA } from './chatwoot-contexto-paciente.js';
 import { ColetorDoContexto, gravarSemEsperar, registrarLeituraDoChatwoot, registroDoContextoLigado, type EntradaDoColetor } from './registro-do-contexto.js';
@@ -393,6 +395,10 @@ export interface PortasDaIa {
    * (chatwoot-espera-perdida.ts) pergunta; opcional: os testes que não tratam disso não precisam.
    */
   conversasComAEtiqueta?(caixa: number, etiqueta: string): Promise<Array<{ id: number; atividade: number }>>;
+  /** as etiquetas do CONTATO (`GET contacts/:id/labels`); null = não deu para ler. Só a pausa herdada do contato (chatwoot-pausa-do-contato.ts) pergunta; opcional: os testes que não tratam disso não precisam. */
+  etiquetasDoContato?(contatoId: number): Promise<string[] | null>;
+  /** pausa a conversa porque o CONTATO está com `ia-pausada` (etiqueta + atributos, sem nota nem mensagem); LANÇA se falhar. Opcional, como a de cima. */
+  pausarPeloContato?(conversa: number): Promise<string>;
   /** o id do usuário dono do token desta conta (`GET /api/v1/profile`), lido uma vez por processo e guardado; null = não deu para saber. Só a retomada (chatwoot-sofia-retomada.ts) pergunta, para separar a nota privada da integração da nota de gente. */
   donoDoToken?(): Promise<number | null>;
   /** cartão ativo no Kommo da unidade para este telefone; null = nenhum (ou unidade sem Kommo); LANÇA se não deu para conferir */
@@ -440,7 +446,7 @@ export interface PortasDaIa {
   /** o instante de agora (horário da clínica, feriado); opcional: o teste fixa, o real usa o relógio */
   agora?(): Date;
   /** grava a etapa da conversa (o resgate de «Perdido» → «Resgate», depois de a resposta sair); opcional: os testes que não tratam disso não precisam */
-  gravarEtapa?(conversa: number, etapa: string, opcoes?: { semFollowUp?: boolean }): Promise<void>;
+  gravarEtapa?(conversa: number, etapa: string, opcoes?: { semFollowUp?: boolean; pediuParaParar?: boolean }): Promise<void>;
   /** só com o robô ligado: tira a conversa de «Pendentes» (a Sofia não respondeu; a equipe precisa ver) */
   abrirParaEquipe?(conversa: number): Promise<void>;
   /**
@@ -572,6 +578,9 @@ async function donoDoTokenDaConta(ctx: ContextoChatwoot): Promise<number | null>
   donosDoToken.set(ctx, { id, em: ctx.agora() });
   return id;
 }
+
+/** a porta da pausa para o tráfego ao vivo (gravações na fila de etiquetas da conversa) */
+const portaDaPausaAoVivo = (ctx: ContextoChatwoot): PortaDaPausa => portaDaPausaEmFila(portaDaPausaDoChatwoot(ctx), (id, somar, tirar) => mudarEtiquetas(ctx, id, somar, tirar));
 
 export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string | null } = {}): PortasDaIa {
   const chat: PortaDoChatwoot = portaDoChatwoot(ctx);
@@ -742,6 +751,11 @@ export function portasReais(ctx: ContextoChatwoot, opcoes: { tokenRobo?: string 
       }
       return [...achadas].map(([id, atividade]) => ({ id, atividade }));
     },
+    async etiquetasDoContato(contatoId) {
+      const r = (await chamar(ctx, 'GET', `contacts/${contatoId}/labels`, { origem: 'pausa-do-contato' })) as { payload?: unknown } | null;
+      return r && Array.isArray(r.payload) ? r.payload.map(String) : null;
+    },
+    pausarPeloContato: (conversa) => pausarPorHeranca(portaDaPausaAoVivo(ctx), conversa),
     donoDoToken: () => donoDoTokenDaConta(ctx),
     cartaoNoKommo: (unit, telefone) => cartaoNoKommoDaIa(unit, telefone),
     tratamentoNaFranquia: (unit, telefone, estrito) => perguntarTratamentoNaFranquia(unit, telefone, {}, estrito),
@@ -772,6 +786,8 @@ export interface MemoriaDaIa {
   registrosDeForaDoHorario: Map<number, number>;
   /** conversa → resposta recente de «a rodada vai atender?» (cartão no Kommo é uma ida à API por mensagem; vale ATENDIMENTO_CONFERIDO_MS) */
   atendimentoConferido: Map<number, { em: number; vai: Promise<boolean> }>;
+  /** conversa → até quando vale «o CONTATO não tinha `ia-pausada`» (30 min): a pausa herdada do contato não lê o contato a cada mensagem */
+  contatoConferido: Map<number, number>;
   /** a leitura de foto e PDF do paciente: o que já foi lido, o teto do dia e a leitura em andamento (chatwoot-leitura-de-anexo.ts) */
   anexos: EstadoDosAnexos;
 }
@@ -786,6 +802,7 @@ export const novaMemoriaDaIa = (): MemoriaDaIa => ({
   registrosDeSoEquipe: new Map(),
   registrosDeForaDoHorario: new Map(),
   atendimentoConferido: new Map(),
+  contatoConferido: new Map(),
   anexos: novoEstadoDosAnexos(),
 });
 /** Se a rodada anterior da mesma conversa ainda não acabou, tenta de novo depois disto. */
@@ -1126,6 +1143,12 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     }
   };
   const calar = motivoDeNaoResponder(lida);
+  // o CONTATO está com `ia-pausada` e esta conversa ainda não (contato importado): a conversa é pausada e a Sofia cala (chatwoot-pausa-do-contato.ts). Outra razão
+  // de calar (paciente em tratamento, grupo, interno, esperando humano, ou a pausa que a conversa já tem) tem a precedência e segue o desfecho que já tinha.
+  if (!calar && (await herdarPausaDoContato({ conversa: m.conversa, lida, modo, conferidas: mem.contatoConferido, portas: p, ligada: pausaDoContatoLigada() })) === 'calar') {
+    info.motivo = 'ia-pausada';
+    return 'calada';
+  }
   if (calar) {
     logger.info({ conversa: m.conversa, motivo: calar }, `${ID_IA}: a Sofia fica calada`);
     info.motivo = calar;
@@ -1435,7 +1458,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
     // modelo, que erra o dia da semana), junto do aviso — sem o valor. Sem consulta marcada, só o aviso, como antes.
     const confirmacao = r.agendou ? `Sua consulta está marcada para ${dataPorExtenso(r.agendou.data)} às ${r.agendou.hora} ✅` : null;
     const avisou = await p
-      .publica(m.conversa, confirmacao ? `${confirmacao}\n\n${AVISO_DE_PRECO_SEGURADO}` : AVISO_DE_PRECO_SEGURADO)
+      .publica(m.conversa, confirmacao ? `${confirmacao}\n\n${avisoDePrecoSegurado(unit.slug)}` : avisoDePrecoSegurado(unit.slug))
       .then(() => true)
       .catch((err) => {
         logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: não consegui mandar o aviso de preço segurado`);
@@ -1515,7 +1538,7 @@ async function rodarSofiaDessaConversa(m: MensagemDoPaciente, p: PortasDaIa, mem
   const mudanca = r.resgatar && etapaDeAgora === 'Perdido' ? { de: 'Perdido', para: 'Resgate' } : r.devolverAPerdido && etapaDeAgora === 'Resgate' ? { de: 'Resgate', para: 'Perdido' } : null;
   if (mudanca && p.gravarEtapa) {
     try {
-      await p.gravarEtapa(m.conversa, mudanca.para, mudanca.para === 'Perdido' ? { semFollowUp: true } : undefined);
+      await p.gravarEtapa(m.conversa, mudanca.para, mudanca.para === 'Perdido' ? { semFollowUp: true, ...(r.pediuParaParar ? { pediuParaParar: true } : {}) } : undefined);
       r.acoes.push({ tool: 'mover_etapa', args: { etapa: mudanca.para, de: mudanca.de, automatico: true } });
     } catch (err) {
       logger.warn({ err: String(err), conversa: m.conversa }, `${ID_IA}: respondi o paciente, mas não consegui pôr a conversa em «${mudanca.para}»`);
@@ -1546,6 +1569,8 @@ export interface EstadoDaConta {
   mem: MemoriaDaIa;
   ponte: PortasDaPonte;
   pausa: PortaDaPausa;
+  /** o contexto da conta (url/token): para descobrir o conector DA CONTA (`robosDaConta`) */
+  ctx: ContextoChatwoot;
   resolver: PortasDoResolver;
   origem: PortasDaOrigem;
   /** Origem «Formulário» pelo texto pronto (chatwoot-origem.ts) */
@@ -1591,6 +1616,7 @@ export function estadoDoReceptor(conta: number, e: NodeJS.ProcessEnv = process.e
     mem: guardado?.estado.mem ?? novaMemoriaDaIa(),
     ponte: portasDaPonte(ctx),
     pausa: portaDaPausaDoChatwoot(ctx),
+    ctx,
     resolver: portasDoResolver(ctx),
     origem,
     formulario: portasDoFormulario(ctx, origem, (c, et) => chat.adicionarEtiquetas(c, et)),
@@ -1748,6 +1774,9 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
     const e = estadoDoReceptor(conta);
     if (e) {
       void (async () => {
+        // a Sofia/régua saem, numa conta própria (Imperatriz 61, Trauma 22), pelo usuário CONECTOR daquela conta, que não é o 2: mensagem dele NÃO é gente respondendo
+        // (senão a Sofia se pausa sozinha na 1ª resposta). O conector sai do cache de 1 h; só consulta quando o autor é «pessoa».
+        if (pausa.autor.tipo === 'pessoa' && (await robosDaConta(e.ctx)).has(pausa.autor.id)) return;
         const falhou = (o: string) => (err: unknown) => logger.warn({ err: String(err), conversa: pausa.conversa }, `chatwoot-pausa: não consegui ${o}`);
         await pausar(pausa.conversa, pausa.autor, e.pausa, { ...opcoesDaPausaDoAviso(req.body), ficaAteDevolver: regraDaEquipe(pausa.slug) === 'fica' }).catch(falhou('pausar'));
         // cada passo é independente: pausar falhar (atribuição, nota) não deixa a conversa em «Pendentes» nem com «Sofia atendendo»
@@ -1826,6 +1855,12 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
   if (fala && formularioR) {
     const antes = anuncioPronto;
     anuncioPronto = antes.then(() => preencherFormulario(fala, formularioR.formulario)).catch(() => undefined);
+  }
+  // a 1ª fala do paciente numa conversa aberta pelo lembrete de consulta: tira a etiqueta `lembrete-consulta` (a conversa passa a contar como qualquer outra). Independe da Sofia. Nunca lança.
+  const primeiraFala = eventoDePrimeiraFala(req.body);
+  if (primeiraFala) {
+    const cx = contextoDaContaDoEvento(conta);
+    if (cx) void mudarEtiquetas(cx, primeiraFala.conversa, [], [ETIQUETA_LEMBRETE]).catch((err) => logger.warn({ err: String(err), conversa: primeiraFala.conversa }, 'chatwoot-conversa-do-lembrete: não consegui tirar a etiqueta lembrete-consulta na 1ª fala do paciente'));
   }
   const m = mensagemDoPaciente(req.body);
   if (!m) return;

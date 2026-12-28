@@ -28,6 +28,7 @@
  *  - MAGALHAES_CONFIRMACAO_EVOLUTION_HEADER / _VALUE: o cabeçalho da chave da Evolution (padrão: os do EVOLUTION_ALERT_*).
  * Sem isso o cliente é confirmado do mesmo jeito e o log diz que o grupo não foi avisado.
  */
+import { pediuParaNaoReceberNoCartao } from './etiquetas-auto.js';
 import type { Unit } from '@prisma/client';
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
@@ -533,6 +534,13 @@ async function tratarUma(ctx: ContextoDoCiclo, deps: DepsDoCiclo, rodada: Rodada
     return;
   }
   const semCartao = semCartaoDe(busca, a.nome);
+
+  // a mensagem vai para o TELEFONE: o pedido vale em qualquer cartão dele, perdido inclusive
+  const doTelefoneNoKommo = busca.tipo === 'achados' ? [...busca.candidatos, ...busca.adiante, ...busca.perdidos] : [];
+  if (doTelefoneNoKommo.some((c) => pediuParaNaoReceberNoCartao(c.lead))) {
+    await naoEnviei(ctx, deps, rodada, r, a, marcas, dono, [motivo('nao-contatar')], cartao, { nota: null, remarcada });
+    return;
+  }
 
   // 3b. as etapas do funil: sem elas (ou com a etapa de destino errada) não dá para saber se o cliente já passou da análise (só há o que conferir com cartão)
   let etapas: { statuses: KommoPipelineStatus[]; ok: boolean } | null = null;

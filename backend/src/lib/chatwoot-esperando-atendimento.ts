@@ -10,6 +10,7 @@
  * cada conversa fica guardada por conta, valendo enquanto a conversa não muda (`last_activity_at` e etiquetas iguais). Todas as abas e todas as pessoas da conta dividem a mesma leitura: o custo não
  * cresce com o número de abas. Nada aqui grava no Chatwoot nem manda mensagem. Módulo puro: a leitura das mensagens entra por parâmetro.
  */
+import { ehNaoLead } from './nao-lead.js';
 import { classificarMensagem, esperaDaEquipe, mensagensDaConversa } from './crm-demora/regras.js';
 import { ehMensagemDeEspera } from './crm-demora/marca.js';
 import { conversaLidaDoChatwoot } from './chatwoot-porta.js';
@@ -99,6 +100,7 @@ export function candidatas(conversas: readonly any[], o: OpcoesDaEspera): Candid
     const lida = conversaLidaDoChatwoot(c);
     if (!lida || lida.grupo || lida.interno) continue;
     const etq: string[] = Array.isArray(c?.labels) ? c.labels.map(String) : [];
+    if (ehNaoLead(etq)) continue; // não é lead (`nao-lead`/`curriculo`, nao-lead.ts): ninguém da equipe está devendo resposta de paciente
     const atividade = Number(c?.last_activity_at) || Number(c?.timestamp) || 0;
     if (atividade < corte) continue;
     const ult = c?.last_non_activity_message;

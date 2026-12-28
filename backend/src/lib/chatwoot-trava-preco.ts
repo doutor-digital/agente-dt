@@ -56,7 +56,7 @@ export const ferramentaDoValor = (unit: Unit): DynamicStructuredTool =>
     schema: z.object({ resposta: z.string().optional(), motivo: z.string().optional() }),
     func: async ({ resposta, motivo }: { resposta?: string; motivo?: string }) =>
       // `motivo` vem do modelo/sistema como texto livre: fora dos três conhecidos vale o padrão (nunca «(undefined)» na instrução)
-      instrucaoRefazerComOValor({ motivo: motivo !== undefined && motivo in PORQUE_DO_VALOR ? (motivo as MotivoDoValor) : 'contou-a-dor', frase: fraseDoValorDaConsulta(unit), resposta: resposta ?? '' }),
+      instrucaoRefazerComOValor({ motivo: motivo !== undefined && motivo in PORQUE_DO_VALOR ? (motivo as MotivoDoValor) : 'contou-a-dor', frase: fraseDoValorDaConsulta(unit), resposta: resposta ?? '', taxaObrigatoria: !!unit.spineBookingRequiresPayment }),
   });
 
 export interface PedidoDaTravaDoValor {

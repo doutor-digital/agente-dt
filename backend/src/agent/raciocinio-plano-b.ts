@@ -1,4 +1,5 @@
 import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
+import { juntarBlocosDoSistema } from '../lib/system-com-cache.js';
 
 /**
  * Blocos de raciocínio da Anthropic (`thinking` / `redacted_thinking`) são ligados ao modelo que os gerou. Com a
@@ -53,6 +54,8 @@ function temMarcaDeCache(content: unknown): boolean {
 
 function semMarcaDeCache(m: BaseMessage): BaseMessage {
   if (!temMarcaDeCache(m.content)) return m;
+  // só a mensagem de SISTEMA tem o desenho de 2 blocos marcados (`blocosDoSistemaAnthropic`); nas outras, os blocos seguem separados por linha em branco, como sempre
+  const marcados = (m.content as unknown[]).map((b) => m.getType() === 'system' && !!b && typeof b === 'object' && 'cache_control' in (b as object));
   const blocos = (m.content as unknown[]).map((b) => {
     if (!b || typeof b !== 'object') return b;
     const { cache_control: _marca, ...resto } = b as Record<string, unknown>;
@@ -61,7 +64,7 @@ function semMarcaDeCache(m: BaseMessage): BaseMessage {
   const soTexto = blocos.every((b) => typeof b === 'string' || (b as { type?: string })?.type === 'text');
   const content = (
     soTexto
-      ? blocos.map((b) => (typeof b === 'string' ? b : ((b as { text?: string }).text ?? ''))).join('\n\n')
+      ? juntarBlocosDoSistema(blocos.map((b, i) => ({ text: typeof b === 'string' ? b : ((b as { text?: string }).text ?? ''), marcado: marcados[i] })))
       : blocos
   ) as never;
   switch (m.getType()) {

@@ -164,7 +164,7 @@ async function bancoReal(): Promise<BancoPorta> {
     },
     async lerConfigChatwoot(unitId) {
       const c = await prisma.unitChatwoot.findUnique({ where: { unitId } });
-      return c ? { subdominio: c.subdominio, prefixoModelos: c.prefixoModelos, metaAgendamentosDia: c.metaAgendamentosDia, kapsoPhoneNumberId: c.kapsoPhoneNumberId, wabaId: c.wabaId, envSufixo: c.envSufixo, dadosModelos: (c.dadosModelos ?? {}) as Record<string, unknown>, contaId: c.contaId, gerenteId: c.gerenteId, usuarioCelularId: c.usuarioCelularId } : null;
+      return c ? { subdominio: c.subdominio, prefixoModelos: c.prefixoModelos, metaAgendamentosDia: c.metaAgendamentosDia, kapsoPhoneNumberId: c.kapsoPhoneNumberId, wabaId: c.wabaId, envSufixo: c.envSufixo, dadosModelos: (c.dadosModelos ?? {}) as Record<string, unknown>, contaId: c.contaId, gerenteId: c.gerenteId, usuarioCelularId: c.usuarioCelularId, reguaJanela: (c.reguaJanela ?? null) as Record<string, unknown> | null } : null;
     },
     async gravarConfigChatwoot(unitId, c, criar) {
       const dados = { ...c, ...(c.dadosModelos ? { dadosModelos: c.dadosModelos as never } : {}), atualizadoPor: 'nova-unidade' };

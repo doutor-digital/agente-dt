@@ -28,6 +28,7 @@ import type { SinalDaUnidade } from './prompt-composer.js';
 import type { Unit } from '@prisma/client';
 import { agoraLocalISO } from './consulta-que-passou.js';
 import { fusoDaUnidade } from '../lib/fuso.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
 
 export const ID_PIX_DEPOIS = 'pix-depois-de-marcar';
 
@@ -79,11 +80,11 @@ export function orientacaoPixDepoisComChave(precos: { antecipado: number; noDia:
  * Resultado do `agendar_consulta` quando a forma NÃO foi perguntada e NÃO há o que oferecer (sem sinal e sem chave Pix ou sem os dois preços):
  * marcou, vale pagar na clínica. Se ELE perguntar do antecipado, a promessa fica REGISTRADA (resumir_lead_para_sdr), nunca só dita.
  */
-export function orientacaoPixDepoisSemSinal(): string {
+export function orientacaoPixDepoisSemSinal(slug?: string | null): string {
   return (
     ' A forma de pagamento NÃO foi perguntada e NÃO é para perguntar: vale PAGAR NA CLÍNICA, no dia. ' +
     'NÃO ofereça Pix nem valor antecipado, NÃO envie chave Pix e NÃO peça comprovante. ' +
-    'Se ELE perguntar se dá para pagar antes: diga que vai verificar com a equipe, chame resumir_lead_para_sdr dizendo que ele quer pagar antes pelo Pix ' +
+    `Se ELE perguntar se dá para pagar antes: ${fraseDaUnidade(slug, 'pagar-antes-pix-depois')}` +
     '(para a promessa ficar registrada) e NUNCA invente chave nem valor. Diga o valor na clínica só se ele perguntar.'
   );
 }

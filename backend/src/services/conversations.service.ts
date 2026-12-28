@@ -5,6 +5,7 @@ import { logger } from '../lib/logger.js';
 import { pediuParaParar } from '../lib/pediu-para-parar.js';
 import { pediuParaSair } from '../lib/campanha/metricas.js';
 import { MOTIVO_PEDIU_PARA_SAIR } from '../lib/follow-up-trava-final.js';
+import { MOTIVO_PULADO_SEM_ENVIO } from '../lib/follow-up-presets.js';
 import { esquecerRecusasDaConversa } from '../lib/follow-up-um-cerebro-recusas.js';
 
 /** Motivo gravado quando o paciente pede para não ser mais procurado. */
@@ -85,6 +86,10 @@ export async function addMessage(p: AddMessageParams): Promise<Message> {
   });
   // o paciente escreveu: a escada recomeça do degrau 0, e o que o portão `follow-up-um-cerebro` recusou na anterior não vale mais
   if (p.role === 'user') esquecerRecusasDaConversa(p.conversationId);
+  // quem nunca foi cobrado porque o degrau foi pulado não pode ficar sem régua para sempre: voltou a escrever, a escada recomeça (depois do update acima, que pode ter gravado outro motivo)
+  if (p.role === 'user') {
+    await prisma.conversation.updateMany({ where: { id: p.conversationId, followUpStoppedReason: MOTIVO_PULADO_SEM_ENVIO }, data: { followUpStoppedReason: null } }).catch(() => undefined);
+  }
   if (pediuSair) logger.info({ conversationId: p.conversationId }, 'régua calada: paciente pediu para sair');
   if (pedido) {
     logger.info(

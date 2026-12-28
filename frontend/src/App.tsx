@@ -55,6 +55,7 @@ const AgendaPanel = lazy(() => import('./components/AgendaPanel'));
 const FollowUpPanel = lazy(() => import('./components/FollowUpPanel'));
 const CrmFranquiaPanel = lazy(() => import('./components/CrmFranquiaPanel'));
 const ImplantacaoPanel = lazy(() => import('./components/ImplantacaoPanel'));
+const ChecklistPanel = lazy(() => import('./components/ChecklistPanel'));
 const AutomacoesPanel = lazy(() => import('./components/AutomacoesPanel'));
 const SuportePanel = lazy(() => import('./components/SuportePanel'));
 const ResultadosPanel = lazy(() =>
@@ -205,6 +206,7 @@ function Shell({ onBackToHub }: { onBackToHub?: () => void }) {
             {tab === 'follow-up' && <FollowUpPanel />}
             {tab === 'crm-franquia' && <CrmFranquiaPanel />}
             {tab === 'implantacao' && <ImplantacaoPanel />}
+            {tab === 'checklist' && <ChecklistPanel />}
             {tab === 'automacoes' && <AutomacoesPanel />}
             {tab === 'saude-ia' && <SaudeIaPanel />}
             {tab === 'resultados' && <ResultadosPanel />}

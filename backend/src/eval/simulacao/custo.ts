@@ -1,4 +1,4 @@
-import { calculateCost } from '../../services/openai.service.js';
+import { calculateCost, type ServicoDaChamada } from '../../services/openai.service.js';
 
 /**
  * Custo da simulação e do Promptfoo: a MESMA tabela de preços que mede o custo de produção (`calculateCost`, services/openai.service.ts —
@@ -15,10 +15,11 @@ const PIOR_CASO = { entrada: 5, saida: 25 };
 export function custoComCacheEmUsd(
   modelo: string,
   uso: { entrada: number; saida: number; cacheLeitura: number; cacheEscrita1h: number },
+  servico: ServicoDaChamada = 'padrao',
 ): number {
-  const c = calculateCost(modelo, uso.entrada, uso.saida, uso.cacheLeitura, 0, uso.cacheEscrita1h);
+  const c = calculateCost(modelo, uso.entrada, uso.saida, uso.cacheLeitura, 0, uso.cacheEscrita1h, servico);
   if (c > 0 || uso.entrada + uso.saida === 0) return c;
-  return (uso.entrada * PIOR_CASO.entrada + uso.saida * PIOR_CASO.saida) / 1_000_000;
+  return ((uso.entrada * PIOR_CASO.entrada + uso.saida * PIOR_CASO.saida) / 1_000_000) * (servico === 'lote' ? 0.5 : 1);
 }
 
 export function custoEmUsd(modelo: string, tokensDeEntrada: number, tokensDeSaida: number): number {

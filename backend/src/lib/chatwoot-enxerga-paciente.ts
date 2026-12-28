@@ -13,7 +13,7 @@
  *     as marcas são tiradas de qualquer resposta ao paciente.
  *  3. PACIENTE NA FRANQUIA, PELO TELEFONE da conversa: consulta futura, última consulta atendida (a janela é a do serviço: 90 dias) e tratamento, lidos do CRM da franquia da
  *     PRÓPRIA unidade (o índice local de telefones + a ficha), com teto de `TIMEOUT_FRANQUIA_MS`. Só mostra data e tratamento quando o número COMPLETO da conversa (DDD e número) é o do cadastro (`numeroBateInteiro`); senão só diz que existe cadastro. Quando a
- *     franquia diverge do que a equipe ou o paciente disseram na conversa, o prompt manda NÃO afirmar data (confirmar ou passar para a equipe): uma regra só (`REGRA_DA_DIVERGENCIA`).
+ *     franquia diverge do que a equipe ou o paciente disseram na conversa, o prompt manda NÃO afirmar data (confirmar ou passar para a equipe): uma regra só (`regraDaDivergencia`).
  *  4. FALHA NÃO É SILÊNCIO: franquia que falhou, estourou o tempo ou cujo índice de telefones não está pronto vira um AVISO ao modelo («não foi possível conferir a agenda: não
  *     afirme nem negue consulta; diga que vai confirmar»), nunca um prompt igual ao de quem não tem consulta.
  *
@@ -52,6 +52,7 @@ import type { MarcasDoHistorico } from './chatwoot-ia.js';
 import type { ConversaLida } from './chatwoot-porta.js';
 import type { Fala } from './chatwoot-sofia.js';
 import type { DadosDaFonte, NomeDaFonte } from './registro-do-contexto.js';
+import { fraseDaUnidade } from '../agent/sem-promessa-de-retorno.js';
 
 export const ID_ENXERGA_PACIENTE = 'chatwoot-enxerga-paciente';
 export const VARIAVEL_ENXERGA_PACIENTE = 'CHATWOOT_ENXERGA_PACIENTE_SLUGS';
@@ -189,6 +190,11 @@ const CABECALHO_DO_AVISO = '# AGENDA DA FRANQUIA: NÃO FOI POSSÍVEL CONFERIR';
 export const AVISO_DA_FRANQUIA_NAO_CONFERIDA = `${CABECALHO_DO_AVISO}
 Agora não foi possível conferir a agenda nem o tratamento deste paciente no sistema da clínica. Isto NÃO quer dizer que ele não tenha consulta ou tratamento. Não afirme nem negue consulta, horário ou tratamento, e não o trate como paciente novo por causa disso: diga que vai confirmar. O que ele disser vale como informação dele, não como confirmação.`;
 
+/** O mesmo aviso, por unidade: dentro da regra do «não prometer retorno» o fim é o pedido à equipe; fora dela é `AVISO_DA_FRANQUIA_NAO_CONFERIDA`, palavra por palavra. */
+export function avisoDaFranquiaNaoConferida(slug?: string | null): string {
+  return AVISO_DA_FRANQUIA_NAO_CONFERIDA.split(fraseDaUnidade(null, 'leitura-falhou')).join(fraseDaUnidade(slug, 'leitura-falhou'));
+}
+
 /**
  * A condição para a Sofia falar de data ou tratamento (decisão do dono em 10/12/2026: «Pode, confirmando o nome»): família divide WhatsApp, então ANTES de citar data, horário ou tratamento
  * ela pergunta e confirma em nome de quem está a consulta; nome que não bate, ou paciente que não confirma: não cita e segue como «existe cadastro». Esta regra é DIFERENTE da do Kommo
@@ -198,8 +204,7 @@ export const CONFIRMAR_O_NOME =
   'ATENÇÃO: o mesmo telefone pode ser de uma família (um WhatsApp, mais de um cadastro), e estes dados são do cadastro ligado a este número, que pode ser de OUTRA pessoa. ANTES de citar data, horário ou tratamento, pergunte e confirme em nome de quem está a consulta (buscar_paciente confere pelo nome). Se o nome não bater ou o paciente não confirmar, NÃO cite nada disto e siga como se só existisse cadastro (sem data nem tratamento). Nunca cite o nome de outra pessoa.';
 
 /** UMA regra só para quando a franquia e a conversa não dizem a mesma coisa (nada de «vale a franquia»): na dúvida, não se afirma data. */
-const REGRA_DA_DIVERGENCIA =
-  'Se o que está aqui divergir do que a equipe ou o paciente disseram nesta conversa (outro dia, outro horário, consulta remarcada ou cancelada), NÃO afirme data nem horário: diga que vai confirmar com a equipe, ou passe a conversa para a equipe.';
+const regraDaDivergencia = (slug?: string | null): string => fraseDaUnidade(slug, 'divergencia-da-franquia');
 
 const CABECALHO_DO_CADASTRO = '# EXISTE CADASTRO NA FRANQUIA LIGADO A ESTE TELEFONE';
 /** O que a Sofia recebe quando só se sabe que EXISTE cadastro (número que não bate inteiro, ou decisão de não mostrar a agenda): nada de data, tratamento, nome nem especialista. */
@@ -211,8 +216,8 @@ Existe um cadastro de paciente na clínica com um telefone parecido com o desta 
  * Cita de leve: só as linhas que existem, sem nome, sem especialista, sem valor. O telefone pode ser de uma família (o mesmo WhatsApp para mais de um cadastro), então o bloco
  * manda CONFIRMAR em nome de quem está antes de dar data ou horário a quem escreve.
  */
-export function blocoDaFranquia(l: LeituraDaFranquia): string | null {
-  if (l.tipo === 'falhou') return AVISO_DA_FRANQUIA_NAO_CONFERIDA;
+export function blocoDaFranquia(l: LeituraDaFranquia, slug?: string | null): string | null {
+  if (l.tipo === 'falhou') return avisoDaFranquiaNaoConferida(slug);
   if (l.tipo !== 'achou' || nadaADizer(l.paciente)) return null;
   // número que não bate inteiro (outro DDD com o mesmo final) ou decisão do dono de não mostrar a agenda: só se diz que EXISTE cadastro, sem data nem tratamento
   if (oQueMostrarDoCadastro(l.numeroConfere) === 'so_existe') return BLOCO_SO_EXISTE_CADASTRO;
@@ -226,7 +231,7 @@ export function blocoDaFranquia(l: LeituraDaFranquia): string | null {
     CABECALHO_DA_FRANQUIA,
     'Lido do sistema da clínica, pelo telefone desta conversa (a leitura pode ter até 10 minutos). Use de leve, só o que ajuda a conversa; não despeje a ficha. É por isso que quem tem consulta ou tratamento não é lead novo: não recomece do zero nem ofereça avaliação a quem já tem. Mas se quem escreve quer uma consulta NOVA, para si ou para outra pessoa, siga o atendimento normal.',
     ...linhas,
-    REGRA_DA_DIVERGENCIA,
+    regraDaDivergencia(slug),
     CONFIRMAR_O_NOME,
   ].join('\n');
 }
@@ -308,14 +313,14 @@ export const CONFIRMAR_O_NOME_DA_CONVERSA =
  * consulta marcada. Só a consulta, e dita como o que é: um campo da conversa que NÃO foi conferido agora e pode estar desatualizado (nada de «agenda da clínica» nem de «rotina»: a origem é desconhecida).
  * Nada de nome, tratamento nem outras consultas, porque nada disso foi lido. A divergência vale, e a data leva o dia da semana calculado aqui, nunca pelo modelo.
  */
-export function blocoDaAgendaDaConversa(c: ConsultaDaAgendaDaConversa, o: { franquiaNaoConferida?: boolean } = {}): string {
+export function blocoDaAgendaDaConversa(c: ConsultaDaAgendaDaConversa, o: { franquiaNaoConferida?: boolean; slug?: string | null } = {}): string {
   const detalhes = [c.situacao ? `situação: ${c.situacao}` : null, c.categoria ? `categoria: ${c.categoria}` : null].filter((x): x is string => !!x);
   return [
     CABECALHO_DA_AGENDA_DA_CONVERSA,
     `Os campos desta conversa dizem que há consulta marcada para ${quandoPorExtenso(`${c.dia}T${c.hora}`)}${detalhes.length ? ` (${detalhes.join('; ')})` : ''}. Isto NÃO foi conferido agora no sistema da clínica e pode estar desatualizado; o resto do cadastro (nome, tratamento, outras consultas) não foi lido, então não afirme nada além disso. É por isso que quem tem consulta marcada não é lead novo: não recomece do zero nem ofereça avaliação a quem já tem. Mas se quem escreve quer uma consulta NOVA, para si ou para outra pessoa, siga o atendimento normal.`,
     // a leitura da franquia FALHOU agora: o aviso de «não conferi» não vai junto (se contradiria), então a dúvida entra aqui
     ...(o.franquiaNaoConferida ? ['A leitura do sistema da clínica falhou agora, então nada foi conferido: confirme com o paciente antes de afirmar dia ou horário.'] : []),
-    REGRA_DA_DIVERGENCIA,
+    regraDaDivergencia(o.slug),
     CONFIRMAR_O_NOME_DA_CONVERSA,
   ].join('\n');
 }
@@ -518,7 +523,7 @@ export async function enxergarOPaciente(deps: DepsDoEnxerga, e: EntradaDoEnxerga
   ]);
   // a franquia não achou o paciente (ou não deu para ler) mas a conversa traz a consulta nos campos dela (origem desconhecida): ela vale no lugar do «não achei» e do aviso. Franquia que ACHOU o paciente manda sozinha.
   const daAgenda = f.leitura.tipo === 'sem_cadastro' || f.leitura.tipo === 'falhou' ? consultaDaAgendaDaConversa(e.atributos, diaEHoraNoFuso((deps.agora ?? (() => new Date()))().toISOString(), fusoDaUnidade(e.unit))) : null;
-  const blocoFranquia = daAgenda ? blocoDaAgendaDaConversa(daAgenda, { franquiaNaoConferida: f.leitura.tipo === 'falhou' }) : blocoDaFranquia(f.leitura);
+  const blocoFranquia = daAgenda ? blocoDaAgendaDaConversa(daAgenda, { franquiaNaoConferida: f.leitura.tipo === 'falhou', slug: e.unit.slug }) : blocoDaFranquia(f.leitura, e.unit.slug);
   const temMarca = !!h.falas?.some((x) => temRotuloDaEquipe(x.content));
   const bloco = [temMarca ? COMO_LER_O_HISTORICO : null, blocoFranquia].filter((x): x is string => !!x).join('\n\n') || null;
   return {
@@ -562,7 +567,7 @@ export async function enxergarOPacienteNoChatwoot(
     logger.error({ err: String(err), conversa: a.conversa, unit: a.slug }, `${ID_ENXERGA_PACIENTE}: defeito inesperado — a Sofia recebe o aviso de agenda não conferida`);
     return {
       falasDoModelo: null,
-      bloco: AVISO_DA_FRANQUIA_NAO_CONFERIDA,
+      bloco: avisoDaFranquiaNaoConferida(a.slug),
       fontes: [
         { nome: 'chatwoot_historico_paginas', dados: { situacao: 'falhou' } },
         { nome: 'chatwoot_autoria_das_falas', dados: { situacao: 'falhou' } },

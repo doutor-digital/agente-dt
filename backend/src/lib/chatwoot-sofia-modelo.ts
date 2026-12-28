@@ -34,6 +34,7 @@
  * REGISTRO (`sofia_evento`, para medir): tipo `modelo-janela` (ligado) ou `modelo-janela-seco` (seco), `nome` = `enviar` | `nao:<código>`, `detalhe` = JSON (modelo, variáveis, motivo, id da
  * mensagem do paciente, caixa). Depois do envio: `modelo-janela-ok` (`detalhe` = `msg:<id>`) ou `modelo-janela-falhou`. A marca é gravada ANTES do envio (um deploy no meio não repete).
  */
+import { temNaoContatar } from './nao-contatar.js';
 import { z } from 'zod';
 import type { Unit } from '@prisma/client';
 import { logger } from './logger.js';
@@ -48,7 +49,8 @@ import { idsDaIntegracao } from './chatwoot-horario-combinado.js';
 import { falasDaConversa, portaoDoCartao, type Fala, type PortasDaIa, type MemoriaDaIa } from './chatwoot-ia.js';
 import { candidatasDoRegistro, notaDeGenteDepois, pausouDesde, type EventoDoRegistro } from './chatwoot-sofia-retomada.js';
 import { janelaDe24hAberta, primeiroNome, proximaDataDaConversa, renderizar, variaveisDoModeloCampoACampo, type ConversaRegua, type DadosDaUnidade } from './chatwoot-regua.js';
-import { nomeDoModeloNaMeta } from './chatwoot-unidades.js';
+import { nomeDoModeloAprovado } from './chatwoot-unidades.js';
+import { camposDoTexto } from './chatwoot-modelos.js';
 import { FINALIDADE_DA_REGUA } from './modelos-finalidades.js';
 import type { EnvioTemplate } from './chatwoot-regua-worker.js';
 
@@ -126,7 +128,8 @@ export function candidatosAprovados(aprovados: AprovadosDaCaixa, u: DadosDaUnida
   const r: CandidatoAprovado[] = [];
   for (const modelo of MODELOS_ESCOLHIVEIS) {
     if (textos[modelo.base] === undefined) continue;
-    const nomeNaMeta = nomeDoModeloNaMeta(modelo.base, u.prefixoModelos);
+    // havendo mais de uma versão aprovada da chave (Kapso recria o modelo com outro sufixo), vale a que pede as variáveis que o texto tem
+    const nomeNaMeta = nomeDoModeloAprovado(modelo.base, u.prefixoModelos, u.prefixoMetaCurto, aprovados, camposDoTexto(textos[modelo.base]!).length);
     if (!aprovados.has(nomeNaMeta)) continue;
     r.push({ modelo, nomeNaMeta, naMeta: aprovados.get(nomeNaMeta) ?? null });
   }
@@ -649,7 +652,7 @@ export async function varrerModelo(deps: DepsDoModelo): Promise<ResumoDaVarredur
         descartar('ja-tem-gente');
         continue;
       }
-      if (lida.etiquetas.includes('sem-follow-up')) {
+      if (temNaoContatar(lida.etiquetas)) {
         descartar('sem-follow-up');
         continue;
       }

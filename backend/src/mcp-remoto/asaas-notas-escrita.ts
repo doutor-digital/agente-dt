@@ -17,6 +17,7 @@
  * Não existe aqui: editar nota (PUT), cancelar só no Asaas (`cancelOnlyOnAsaas`), campos da Reforma Tributária de imóveis, nota de parcelamento.
  */
 import { ErroDeEntrada, somarDias, validarData } from '../franquia-mcp/travas.js';
+import { idCobrancaValido } from './asaas-ids.js';
 import { dinheiro, diaLocal, EVENTO_OPERACAO, textoDoAviso } from './asaas-limites.js';
 import {
   cabecalhoDaConta, clientePorId, comAvisos, conferirTravas, contaDeEscrita, dataBR, descricaoValida, ErroSemId, fusoDe, mascararDoc, mascararEmail, melhorEsforco, podeTerGravado, reservar, sanear, valorValido,
@@ -76,7 +77,7 @@ interface Pagamento {
 }
 
 async function pagamentoPorId(c: ContaAsaas, id: string): Promise<Pagamento> {
-  if (!/^pay_[A-Za-z0-9]{6,40}$/.test(id)) throw new ErroDeEntrada('cobrancaId inválido (esperado algo como pay_080225913252; veja o id em asaas_cobrancas)');
+  if (!idCobrancaValido(id)) throw new ErroDeEntrada('cobrancaId inválido (esperado algo como pay_080225913252; veja o id em asaas_cobrancas)');
   let p: Pagamento | null;
   try {
     p = await c.fonte.get<Pagamento>(`/payments/${id}`);

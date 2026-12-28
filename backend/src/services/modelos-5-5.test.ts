@@ -23,6 +23,7 @@ const {
   LlmRecusaError,
   maxTokensComFolga,
   PISO_MAX_TOKENS_OPUS_5_5,
+  resolveAnthropicEffort,
 } =
   await import('./openai.service.js');
 const { ehFalhaDeInfra } = await import('../agent/circuito.js');
@@ -127,8 +128,45 @@ test('família 5.5 está na tabela: sonnet 2/10, opus 4/20, haiku 0,10/0,50', ()
 
 test('opus 5.5: leitura de cache a 0,05x da entrada (US$ 0,20/MTok); os demais seguem 0,1x', () => {
   assert.equal(calculateCost('claude-opus-5-5', 1_000_000, 0, 1_000_000), 0.2);
-  assert.equal(calculateCost('claude-sonnet-5-5', 1_000_000, 0, 1_000_000), 0.2); // 2 x 0,1
   assert.equal(calculateCost('claude-opus-4-8', 1_000_000, 0, 1_000_000), 0.5); // 5 x 0,1
+});
+
+test('sonnet 5.5: leitura de cache a US$ 0,10/MTok (0,05x); o Sonnet 5 segue a US$ 0,20 — o resto do preço é igual', () => {
+  assert.equal(calculateCost('claude-sonnet-5-5', 1_000_000, 0, 1_000_000), 0.1);
+  assert.equal(calculateCost('claude-sonnet-5', 1_000_000, 0, 1_000_000), 0.2);
+  // entrada, saída e gravação (5 min a 1,25x, 1 h a 2x) NÃO mudam entre os dois
+  for (const [lido, g5, g1] of [[0, 0, 0], [0, 1_000_000, 0], [0, 0, 1_000_000]] as const) {
+    assert.equal(calculateCost('claude-sonnet-5-5', 1_000_000, 1_000_000, lido, g5, g1), calculateCost('claude-sonnet-5', 1_000_000, 1_000_000, lido, g5, g1));
+  }
+  assert.equal(calculateCost('claude-sonnet-5-5', 1_000_000, 0, 0, 0, 1_000_000), 4); // gravação de 1 h = 2x a entrada
+  assert.equal(calculateCost('claude-sonnet-5-5', 1_000_000, 0, 0, 1_000_000, 0), 2.5); // gravação de 5 min = 1,25x
+  // um turno real da Sofia (60 mil lidos do cache + 3 mil gravados em 5 min + 300 de saída): metade da leitura, o resto igual
+  const turno = (m: string) => calculateCost(m, 63_400, 300, 60_000, 3_000, 0);
+  assert.equal(turno('claude-sonnet-5'), 0.0233); // 400 sem cache 0,0008 + leitura 0,012 + gravação 0,0075 + saída 0,003
+  assert.equal(turno('claude-sonnet-5-5'), 0.0173); // a leitura cai de 0,012 para 0,006
+  // com sufixo de data o preço é o mesmo modelo (e NÃO o do sonnet-5)
+  assert.equal(calculateCost('claude-sonnet-5-5-20270101', 1_000_000, 0, 1_000_000), 0.1);
+});
+
+test('Sonnet 5 continua byte a byte igual: payload, max_tokens e raciocínio de hoje', () => {
+  const m = createChatModel(unidadeAnthropic('claude-sonnet-5', null)) as ChatAnthropic;
+  const p = m.invocationParams({}) as Record<string, unknown>;
+  assert.deepEqual(p.thinking, { type: 'disabled' });
+  assert.equal(p.output_config, undefined);
+  assert.equal(p.max_tokens, 1024);
+  assert.equal(JSON.stringify(configurarRaciocinioAnthropic('claude-sonnet-5', null)), '{"thinking":{"type":"disabled"}}');
+  assert.equal(JSON.stringify(configurarRaciocinioAnthropic('claude-sonnet-5', 'low')), '{"thinking":{"type":"disabled"},"outputConfig":{"effort":"low"}}');
+  // e o mesmo id com sufixo de data não vira 5.5
+  assert.deepEqual(configurarRaciocinioAnthropic('claude-sonnet-5-20261001', null), { thinking: { type: 'disabled' } });
+});
+
+test('sonnet 5.5 com effort xhigh/max não é aceito pela unidade (só low/medium/high): nunca chega ao between_tools com xhigh', () => {
+  // between_tools só vale com effort ≤ high: a unidade só pode guardar low/medium/high (resolveAnthropicEffort descarta o resto)
+  assert.equal(resolveAnthropicEffort('xhigh'), null);
+  assert.equal(resolveAnthropicEffort('max'), null);
+  const p = (createChatModel(unidadeAnthropic('claude-sonnet-5-5', 'max')) as ChatAnthropic).invocationParams({}) as Record<string, unknown>;
+  assert.deepEqual(p.thinking, { type: 'between_tools' });
+  assert.equal(p.output_config, undefined);
 });
 
 test('haiku 5.5: prompt acima de 100 mil tokens é cobrado inteiro a 0,50/2,50', () => {

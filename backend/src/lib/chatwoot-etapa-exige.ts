@@ -13,6 +13,7 @@
  * Perdido: o motivo E pelo menos 3 ligações; os motivos de `MOTIVOS_SEM_LIGACOES` passam só com o motivo (não há paciente para ligar de novo).
  */
 import { PAPEIS_COMERCIAIS } from './chatwoot-etapas.js';
+import { motivosSemLigacoes } from './motivos-canonicos.js';
 
 /** O que a etapa NOVA exige para a conversa entrar nela. A ordem é a que a pessoa vê no cartão. */
 export const EXIGE_POR_ETAPA: Readonly<Record<string, readonly string[]>> = {
@@ -26,8 +27,13 @@ export const EXIGE_POR_ETAPA: Readonly<Record<string, readonly string[]>> = {
   Perdido: ['motivo_nao_agendamento', 'ligacoes'],
 };
 
-/** Motivos de Perdido que passam sem as 3 ligações (escritos como estão na lista de `motivo_nao_agendamento`). */
-export const MOTIVOS_SEM_LIGACOES: readonly string[] = ['Não perturbar', 'Currículo', 'Fornecedor/propaganda', 'Clicou por engano', 'Informação para terceiro', 'Caso enviado para a franquia', 'Cancelamento de tratamento'];
+/**
+ * Motivos de Perdido que passam sem as 3 ligações (escritos como estão na lista de `motivo_nao_agendamento`).
+ * Vêm da tabela canônica (`motivos-canonicos.ts`, marca `semLigacoes`), mas NÃO são a mesma coisa que «o robô não fala»: esta trava só pergunta «ainda há paciente para
+ * ligar?». «Sem interesse», «Plano de saúde» e «Outra cidade» calam o robô e mesmo assim pedem as 3 ligações (decisão da etapa, 14/12), por isso a trava consome a
+ * MARCA da tabela e não a classe. O conteúdo (os mesmos 7 de sempre) é fixado por teste.
+ */
+export const MOTIVOS_SEM_LIGACOES: readonly string[] = motivosSemLigacoes();
 
 /**
  * Tipos de campo que o filtro do Chatwoot NÃO aguenta: `is_present`/`is_not_present` num atributo de MOEDA dá HTTP 500 (medido pelo sênior no Chatwoot real, 14/12/2026: só o ramo de `valor_fechado`, tipo `currency`, quebrava).

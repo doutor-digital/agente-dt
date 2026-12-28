@@ -106,6 +106,43 @@ export const UNIDADES_DA_REGRA_DE_PRECO: readonly string[] = [
   'porto-resgate',
 ];
 
+/**
+ * Unidades com REGRA DE PREÇO PRÓPRIA, que NÃO são das 9 da Suzanne (decisão do João, 24/12/2026): Boa Vista. A regra do momento é a mesma (1ª pergunta do valor: a dor
+ * primeiro; contou a dor ou insistiu: o valor sai na hora, com 2 horários), mas o MODELO DE PREÇO é outro: taxa de reserva obrigatória (`spineBookingRequiresPayment`), R$ 350 no total
+ * = parte antecipada por Pix + resto no dia, e a vaga só existe depois da taxa. Por isso é uma lista à parte: `UNIDADES_DA_REGRA_DE_PRECO` (a da Suzanne) segue intacta. Quem decide «a chave do valor vale nesta unidade?» chama `unidadeTemATravaDoValor`, que une as duas na hora.
+ */
+export const UNIDADES_COM_REGRA_DE_PRECO_PROPRIA: readonly string[] = ['doutor-hernia-boa-vista'];
+
+/** A chave `preco-depois-da-dor` pode valer nesta unidade? As da Suzanne (e gêmeas) OU as de regra própria. Lida na hora da chamada (as duas listas), nunca copiada. */
+export function unidadeTemATravaDoValor(slug: string | null | undefined): boolean {
+  return !!slug && (UNIDADES_DA_REGRA_DE_PRECO.includes(slug) || UNIDADES_COM_REGRA_DE_PRECO_PROPRIA.includes(slug));
+}
+
+
+/**
+ * Regra da Suzanne (22/12/2026): a IA NÃO promete «vou confirmar / te retorno / volto em instantes»; quando não sabe, avisa que vai pedir pra equipe responder e passa a conversa.
+ * Vale só nas 9 unidades dela e nas gêmeas `-resgate` (decisão do João, 23/12). FORA, de propósito: Salto e Tatuí (Dra. Luana), Caxias, Petrópolis e as outras clínicas — nelas o texto
+ * é byte a byte o de antes. Lista PRÓPRIA (não é a do preço): as duas regras podem andar separadas. Quem consulta é `agent/sem-promessa-de-retorno.ts`.
+ */
+export const UNIDADES_DA_REGRA_DO_NAO_PROMETER_RETORNO: readonly string[] = [
+  'doutor-hernia-acailandia',
+  'doutor-hernia-araguaina',
+  'doutor-hernia-balsas',
+  'doutor-hernia-canaa',
+  'doutor-hernia-imperatriz',
+  'doutor-hernia-maraba',
+  'doutor-hernia-parauapebas',
+  'doutor-hernia-porto',
+  'doutor-hernia-rioverde',
+  'acailandia-resgate',
+  'araguaina-resgate',
+  'balsas-resgate',
+  'canaa-resgate',
+  'imperatriz-resgate',
+  'maraba-resgate',
+  'parauapebas-resgate',
+  'porto-resgate',
+];
 
 /**
  * Caxias e Petrópolis ficam fora da regra «a equipe entrou» (veto do João, 15/12/2026: não mexer). Lista PRÓPRIA — o código recusa mesmo com `*` ou linha
@@ -274,6 +311,8 @@ export const AUTOMACOES: readonly Automacao[] = [
     nome: 'Follow-up de 24h',
     resumo: 'Quem parou de responder recebe mensagem de retomada, seguindo a régua de cada etapa.',
     oQueFaz: 'Reengaja quem parou de responder, seguindo a régua configurada por etapa do funil.',
+    pegadinha:
+      'Onde a régua está ligada, o texto de um degrau barrado pelas travas é refeito no minuto seguinte (o modelo recebe o motivo); na 5ª barrada SEGUIDA o degrau é pulado e a escada segue. O degrau pulado não conta como envio. Se era o ÚLTIMO e alguma cobrança já tinha saído, a escada só fecha («escada concluída» + «Sem resposta») depois de reler a conversa e o cartão: com a IA pausada ou a régua desligada o degrau espera, e com pedido de saída ou opt-out a escada para com esse motivo.',
     risco: 'manda-mensagem',
     temSeco: false,
     quandoVazio: 'desligado',
@@ -330,7 +369,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     nome: 'Um cérebro só na cobrança do Kommo (texto conferido antes de sair)',
     resumo: 'Confere a mensagem de retomada antes de sair e tenta barrar a que afirma dia, hora ou vaga que o sistema não confirma.',
     oQueFaz:
-      'Antes de o degrau da escada do follow-up sair, o texto que a Sofia escreveu é conferido contra a consulta gravada no nosso vínculo com a franquia e contra os dados da unidade: data, hora e dia da semana que não batem, endereço, CEP ou cidade de outra unidade, link, e vaga ou horário AFIRMADO («tenho horário amanhã às 14h»). Se o texto afirma o que o dado não sustenta, ele NÃO sai: a Sofia escreve de novo no minuto seguinte (sabendo o que errou; é 1 chamada a mais ao modelo por degrau recusado) e, na segunda recusa, o degrau é pulado e a escada segue no degrau seguinte. Se o pulado era o ÚLTIMO degrau, a escada fecha como se ele tivesse saído (parada «escada concluída» e carimbo «Sem resposta»): em até 24 h o cartão vai a PERDIDO «Não interagiu» sem a mensagem de despedida.',
+      'Antes de o degrau da escada do follow-up sair, o texto que a Sofia escreveu é conferido contra a consulta gravada no nosso vínculo com a franquia e contra os dados da unidade: data, hora e dia da semana que não batem, endereço, CEP ou cidade de outra unidade, link, e vaga ou horário AFIRMADO («tenho horário amanhã às 14h»). Se o texto afirma o que o dado não sustenta, ele NÃO sai: a Sofia escreve de novo no minuto seguinte (sabendo o que errou; é 1 chamada a mais ao modelo por degrau recusado) e, na segunda recusa, o degrau é pulado e a escada segue no degrau seguinte. O degrau pulado não conta como envio. Se o pulado era o ÚLTIMO degrau e alguma cobrança já tinha saído, a escada fecha, depois de reler a conversa e o cartão (parada «escada concluída» e carimbo «Sem resposta»): em até 24 h o cartão vai a PERDIDO «Não interagiu» sem a mensagem de despedida. Se nenhuma tinha saído, para como «degrau pulado sem envio anterior», sem carimbo.',
     pegadinha:
       'NASCE DESLIGADA e exige «Só no papel» antes. A conferência em si não chama o modelo (é a mesma `recusarTexto` do CRM novo, com os dados do cadastro do Kommo); só a reescrita, ligada, chama. NÃO é recusado: a OFERTA de consultar a agenda («consigo ver os horários desta semana?»), horário de funcionamento («das 8h às 18h»), hora que o próprio paciente disse (sem consulta marcada), a véspera da consulta gravada (o prazo do Pix) e, sem consulta no vínculo, dia da semana solto e «amanhã». É recusado: hora oferecida como horário de consulta («às 14h»), data concreta («dia 15/12») e vaga ou horário afirmado, sem consulta que os sustente. LIMITE CONHECIDO da conferência de hora (a main também deixa passar; medido em 30 dias: 1 caso das duas primeiras e 8 da última, nenhum com palavra de marcação): NÃO são recusadas uma faixa de horas («das 14h às 16h», «entre 14h e 15h»), hora até 40 caracteres depois de «atendemos»/«funcionamos»/«abrimos», e a hora que o paciente disse, mesmo numa frase que a dá como horário de consulta («sua avaliação fica amanhã às 14h»). Vaga afirmada depois de «fui ver/olhar/conferir»: só «tenho, temos, há, abriu, liberou, surgiu, sobrou, reservei, garanti» contam; «tem» passa («fui ver aqui e tem vaga amanhã»: 1 caso em 30 dias, a main também deixa passar). Nos degraus de PAGAMENTO sem consulta no vínculo (o vínculo só a tem em 23 de 135 cobranças de Pix) data, hora e dia do prazo NÃO são conferidos: não há com quê. O valor em reais NÃO é conferido aqui (o guardrail da régua já o confere). Em «Só no papel» o envio não muda e a tela anota UMA LINHA POR DEGRAU E TENTATIVA (alvo «follow-up:d<degrau>:t<tentativa>»): o tipo da decisão no campo «valor» (mandar | calar), o que o portão faria em «noCartao» (envia | reescreve | pula) e o motivo («texto-recusado:hora-errada»), sem gravar o texto; a tela mostra «pularia» também com a chave ligada (mesmos verbos). NÃO decide por recusa do paciente («não quero», «já marquei»): o reconhecimento de pedido de parar é o de `pediu-para-parar.ts`, na chegada da mensagem. Desligar a chave devolve a régua ao comportamento da main sem migração. NUNCA liga em Caxias e Petrópolis.',
     risco: 'manda-mensagem',
@@ -2251,6 +2290,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-agenda.ts',
   },
   {
+    id: 'chatwoot-conversa-do-lembrete',
+    chave: 'CHATWOOT_CONVERSA_DO_LEMBRETE_SLUGS',
+    nome: 'Conversa para quem tem consulta e ainda não tem conversa no CRM',
+    resumo: 'Quem tem consulta marcada e ainda não tem conversa no CRM ganha uma, para a régua mandar o lembrete.',
+    oQueFaz:
+      'A cada 15 min, na unidade que saiu da Kommo, lê a agenda da franquia (de hoje até o próximo dia útil + 1) e, para cada paciente com consulta de Avaliação, Retorno ou Retorno com exames de pé que NÃO tem conversa na caixa (e não está em tratamento nem de alta), acha o contato pelo telefone do cadastro da franquia (ou cria o contato) e abre UMA conversa vazia, marcada com a etiqueta «lembrete-consulta» (telas, sino e relatórios a ignoram até o paciente falar). Não manda mensagem, não grava campo e não mexe em etapa: a «Agenda da franquia no CRM» casa a conversa pelo telefone e preenche a consulta, e a régua manda a véspera (24 h) e o lembrete do dia (3 h) pelo modelo aprovado. «Só no papel» decide e registra «mandaria» na tela (nada é gravado no CRM, nem contato).',
+    pegadinha:
+      'ATENÇÃO: abrir a conversa põe o paciente na régua INTEIRA (véspera, dia, preparo, e depois da consulta falta, pós-atendimento, decisão…), não só no lembrete. O «só no papel» liga SOZINHO em toda unidade fora da Kommo com conta própria (Timbó, Trauma, Imperatriz…), só lendo e anotando; para valer precisa da chave própria, da Régua e da Agenda da franquia LIGADAS. Só abre de segunda a sexta, de 08 às 20 h, fora de feriado nacional (ou no expediente cadastrado da unidade). Pula quando o nome do paciente não tem UM WhatsApp no cadastro (nome repetido com telefones diferentes ou faltando), quando o telefone casa com dois contatos no CRM, quando o contato já tem conversa nesta caixa, está em tratamento/alta ou o telefone do cadastro não é celular do Brasil; também não abre para consulta de hoje que já passou. No máximo 15 conversas por ciclo. Só em unidade com UMA caixa WhatsApp Cloud.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-conversa-do-lembrete.ts',
+  },
+  {
     id: 'chatwoot-duplicados',
     chave: 'CHATWOOT_DUPLICADOS_SLUGS',
     nome: 'Juntar contatos duplicados no CRM',
@@ -2807,6 +2861,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     foraDasUnidades: UNIDADES_SEM_TRAVA_DE_REEMBOLSO,
   },
   {
+    id: 'regua-quente',
+    chave: 'REGUA_QUENTE_SLUGS',
+    nome: 'Lead só é «Quente» com prova de que quer marcar',
+    resumo: 'A Sofia marca «Quente», o sistema confere a conversa e, sem prova de que o paciente quer marcar, grava «Morno».',
+    oQueFaz:
+      '«Quente» vira QualifiedLead na Meta. O código (sem modelo) exige que o paciente tenha marcado ou aceitado um horário oferecido, e não seja de outra região. Sem prova grava «Morno» (segue gerando LeadSubmitted) e sobe depois se a prova aparecer. Só no Kommo.',
+    pegadinha:
+      'Medido em 14–28/12: de 180 «Quente», ficam 25; o QualifiedLead cai junto. Nunca desce quem já está Quente. No «só no papel» não muda nada: anota os passos «SECO: a régua do Quente gravaria Morno» e «SECO: … aceitaria Quente».',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/regua-quente.ts',
+  },
+  {
     id: 'preco-depois-da-dor',
     chave: 'PRECO_DEPOIS_DA_DOR_SLUGS',
     nome: 'Valor da consulta depois da dor (regra da Suzanne)',
@@ -2814,12 +2883,12 @@ export const AUTOMACOES: readonly Automacao[] = [
     oQueFaz:
       'Regra da Suzanne (18/12): quem pergunta o valor da consulta SEM ter contado o que sente ouve uma pergunta sobre a dor (1ª vez); quem JÁ contou a dor, OU pergunta o valor pela 2ª vez, OU diz que só quer o valor/não quer contar, recebe o valor NA HORA, na mesma mensagem, com 2 horários reais. O texto sozinho não segura (Salto e Tatuí têm as lições e seguram 24 de 43; as 9 da Suzanne seguraram 61 de 131 depois da dor), então o código confere a resposta pronta ANTES de enviar: se o paciente pediu o valor da CONSULTA nesta mensagem, a condição acima vale e a resposta não tem «R$», a Sofia refaz UMA vez com a instrução de dizer o valor da unidade (das fontes) e de oferecer 2 horários da agenda (consultando-a se preciso). «Já contou a dor» = queixa gravada no cartão (dado estruturado) ou fala anterior do paciente com assunto clínico; a fala da própria rajada do pedido não conta (primeiro contato «de cara»). Valor do TRATAMENTO/sessões nunca dispara. Kommo (agent/graph.ts) e CRM (lib/chatwoot-trava-preco.ts). Cada vez que age deixa UM passo no rastro «💲 Valor da consulta depois da dor» (sem texto de paciente): contar por título.',
     pegadinha:
-      'Se a refeita TAMBÉM vier sem o valor (medido na bateria de 18/12 com o texto novo: Balsas e Marabá ainda seguraram), o CÓDIGO põe a frase do valor da unidade (a das fontes, a mesma do bloco do 2º pedido) ANTES da resposta que já ia sair: o valor é o das fontes, nunca inventado, e o paciente não fica sem resposta. Efeito colateral: a frase da Sofia que vem depois pode soar como «mas antes me conta…» logo após o valor. Fontes sem os dois valores claros: sai a resposta original. O passo no rastro diz qual caminho foi. Em «só no papel» NÃO há 2ª chamada ao modelo nem frase posta: só o passo «SECO: … seria refeita» (e uma linha em «só no papel» no CRM). O texto da regra (lição «unidade» igual nas 9) precisa estar aplicado: sem ele o modelo recebe a ordem do código e a lição contrária (Rio Verde: «nunca segure o preço»). Só vale nas 9 unidades da Suzanne e nas gêmeas -resgate; Salto, Tatuí e as outras clínicas nunca (o código recusa mesmo com linha gravada).',
+      'Se a refeita TAMBÉM vier sem o valor (medido na bateria de 18/12 com o texto novo: Balsas e Marabá ainda seguraram), o CÓDIGO põe a frase do valor da unidade (a das fontes, a mesma do bloco do 2º pedido) ANTES da resposta que já ia sair: o valor é o das fontes, nunca inventado, e o paciente não fica sem resposta. Efeito colateral: a frase da Sofia que vem depois pode soar como «mas antes me conta…» logo após o valor. Fontes sem os dois valores claros: sai a resposta original. O passo no rastro diz qual caminho foi. Em «só no papel» NÃO há 2ª chamada ao modelo nem frase posta: só o passo «SECO: … seria refeita» (e uma linha em «só no papel» no CRM). O texto da regra (lição «unidade» igual nas 9) precisa estar aplicado: sem ele o modelo recebe a ordem do código e a lição contrária (Rio Verde: «nunca segure o preço»). Só vale nas 9 unidades da Suzanne, nas gêmeas -resgate e em Boa Vista (regra de preço própria, taxa de reserva obrigatória: a frase do valor é «R$ 350 no total: R$ 100 antecipado no Pix + R$ 250 no dia», nunca a da Suzanne, e depois dos horários vai o pedido do antecipado); Salto, Tatuí e as outras clínicas nunca (o código recusa mesmo com linha gravada).',
     risco: 'comportamento',
     temSeco: true,
     quandoVazio: 'desligado',
     arquivo: 'src/agent/preco-depois-da-dor.ts',
-    soNasUnidades: UNIDADES_DA_REGRA_DE_PRECO,
+    soNasUnidades: [...UNIDADES_DA_REGRA_DE_PRECO, ...UNIDADES_COM_REGRA_DE_PRECO_PROPRIA],
   },
   {
     id: 'frase-repetida',

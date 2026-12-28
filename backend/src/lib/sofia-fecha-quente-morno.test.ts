@@ -2,11 +2,12 @@
  * Sofia fecha Quente/Morno só com recusa explícita (decisão do João, 26/10, pela análise do item 5).
  * As frases são as REAIS dos 36 `fechar_lead(lost)` de 18–26/10 (ops/demandas/2026-10-26-item-5-analise-propostas.md).
  */
+import { pediuParaNaoReceber } from './nao-contatar.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decidirFechamentoDaSofia, type OpcoesDaDecisaoDaSofia } from './trava-perda.js';
 import {
-  ETIQUETAS_DE_NAO_CONTATAR,
+  ETIQUETAS_PARA_MARCAR_NAO_CONTATAR,
   RETOMAR_EM_DIAS,
   classificarFala,
   etiquetaDeNaoContatar,
@@ -234,16 +235,32 @@ test('etiqueta de não contatar: a que a conta já usa — NO_FOLLOW_UP; Rio Ver
   assert.equal(await etiquetaDeNaoContatar({ id: 'c2' }, tagsDe('Fluxo · Opt-out WhatsApp', 'NAO_PERTURBAR', 'Fluxo · Não perturbar')), 'NAO_PERTURBAR');
   assert.equal(await etiquetaDeNaoContatar({ id: 'c3' }, tagsDe('Fluxo · Opt-out WhatsApp')), 'Fluxo · Opt-out WhatsApp');
   assert.equal(await etiquetaDeNaoContatar({ id: 'c4' }, { listLeadTags: async () => { throw new Error('429'); } } as never), 'NO_FOLLOW_UP');
-  assert.deepEqual([...ETIQUETAS_DE_NAO_CONTATAR], ['NO_FOLLOW_UP', 'NAO_PERTURBAR', 'Fluxo · Opt-out WhatsApp']);
+  assert.deepEqual([...ETIQUETAS_PARA_MARCAR_NAO_CONTATAR], ['NO_FOLLOW_UP', 'NAO_PERTURBAR', 'Fluxo · Opt-out WhatsApp']);
 });
 
 test('etiquetarNaoContatar aplica a etiqueta no cartão; falha de Kommo devolve null sem lançar', async () => {
   const postas: Array<{ leadId: number; tags: string[] }> = [];
   const kommo = { ...tagsDe('NO_FOLLOW_UP'), addTag: async (a: { leadId: number; tags: string[] }) => void postas.push(a) } as unknown as Pick<KommoClient, 'listLeadTags' | 'addTag'>;
   assert.equal(await etiquetarNaoContatar({ id: 'c5', slug: 't' }, kommo, 9), 'NO_FOLLOW_UP');
-  assert.deepEqual(postas, [{ leadId: 9, tags: ['NO_FOLLOW_UP'] }]);
+  assert.deepEqual(postas, [{ leadId: 9, tags: ['NO_FOLLOW_UP', 'NAO_PERTURBAR'] }]);
   const ruim = { ...tagsDe('NO_FOLLOW_UP'), addTag: async () => { throw new Error('Kommo fora'); } } as unknown as Pick<KommoClient, 'listLeadTags' | 'addTag'>;
   assert.equal(await etiquetarNaoContatar({ id: 'c6', slug: 't' }, ruim, 9), null);
+});
+
+test('«parem de mandar» sempre deixa no cartão uma etiqueta de PEDIDO EXPLÍCITO (senão lembrete e onda seguem)', async () => {
+  const contas: Array<[string, string[], string[]]> = [
+    ['p1', ['NO_FOLLOW_UP', 'Fluxo · Não perturbar'], ['NO_FOLLOW_UP', 'Fluxo · Não perturbar']],
+    ['p2', ['NO_FOLLOW_UP', 'Fluxo · Opt-out WhatsApp'], ['NO_FOLLOW_UP', 'Fluxo · Opt-out WhatsApp']],
+    ['p3', ['NAO_PERTURBAR'], ['NAO_PERTURBAR']], // Rio Verde: a do gatilho já é explícita
+    ['p4', [], ['NO_FOLLOW_UP', 'NAO_PERTURBAR']],
+  ];
+  for (const [id, daConta, esperadas] of contas) {
+    const postas: string[][] = [];
+    const kommo = { ...tagsDe(...daConta), addTag: async (a: { tags: string[] }) => void postas.push(a.tags) } as unknown as Pick<KommoClient, 'listLeadTags' | 'addTag'>;
+    await etiquetarNaoContatar({ id, slug: 't' }, kommo, 9);
+    assert.deepEqual(postas, [esperadas], id);
+    assert.ok(pediuParaNaoReceber(postas[0]!), id);
+  }
 });
 
 // ── achados do sênior no #134: uma frase por teste ──

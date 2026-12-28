@@ -339,7 +339,7 @@ const EMOJI_BMP_DOWNGRADE: ReadonlyMap<string, string> = new Map([
 /**
  * Converte o que a IA manda num campo `date`/`birthday` do Kommo pro epoch em segundos.
  *
- * BUG QUE ISTO CONSERTA (24/09/2026, caso da Cátia na Serra): a paciente pediu pra ser
+ * BUG QUE ISTO CONSERTA (24/09/2026, caso real na Serra): a paciente pediu pra ser
  * chamada "depois do dia 05 de outubro", a IA gravou certinho `2026-10-05`, e o cartão
  * mostrou **04/10**. Motivo: `new Date('2026-10-05')` é meia-noite **UTC**, que em São Paulo
  * ainda é dia 4 às 21h — e o Kommo trunca pro início do dia no fuso da conta. Toda data que

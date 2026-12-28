@@ -18,6 +18,7 @@
  */
 import { createHash } from 'node:crypto';
 import { ErroDeEntrada, somarDias, validarData } from '../franquia-mcp/travas.js';
+import { idClienteValido } from './asaas-ids.js';
 import { limparTexto } from '../lib/integracoes/asaas-escrita.js';
 import { cnpjValido, cpfValido } from '../lib/integracoes/mascaras.js';
 import { mascararDigitosSeguidos, temDigitosSeguidos } from '../lib/pii.js';
@@ -598,7 +599,7 @@ export async function clientesPorDoc(c: ContaAsaas, doc: string): Promise<Client
 }
 
 export async function clientePorId(c: ContaAsaas, id: string): Promise<ClienteAsaas> {
-  if (!/^cus_[A-Za-z0-9]{6,40}$/.test(id)) throw new ErroDeEntrada('clienteId inválido (esperado algo como cus_000005401844)');
+  if (!idClienteValido(id)) throw new ErroDeEntrada('clienteId inválido (esperado algo como cus_000005401844)');
   let x: ClienteAsaas | null;
   try {
     x = await c.fonte.get<ClienteAsaas>(`/customers/${id}`);

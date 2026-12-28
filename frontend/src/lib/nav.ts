@@ -60,6 +60,7 @@ export type AppTab =
   | 'follow-up'
   | 'crm-franquia'
   | 'implantacao'
+  | 'checklist'
   | 'automacoes'
   | 'saude-ia'
   | 'resultados'
@@ -193,6 +194,18 @@ export const NAV_ITEMS: NavItem[] = [
     keywords: [
       'implantacao', 'implantação', 'carga', 'povoar', 'importar', 'pacientes',
       'unidade nova', 'consultoria', 'franquia', 'cartoes', 'leads', 'etapas',
+    ],
+  },
+  {
+    id: 'checklist',
+    label: 'Checklist da clínica',
+    hint: 'Clínica nova (CRM + IA): o que falta, quem faz, quando — e a prova de cada item.',
+    icon: ListChecks,
+    section: 'agente',
+    superOnly: true,
+    keywords: [
+      'checklist', 'clinica nova', 'virada', 'entrega', 'franqueado', 'implantacao',
+      'faltam', 'conferir', 'prova', 'treinamento',
     ],
   },
   {

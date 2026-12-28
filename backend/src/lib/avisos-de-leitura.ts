@@ -12,6 +12,8 @@
  * «não afirme nem negue; diga que vai confirmar», que é o que a recepção faria.
  */
 
+import { fraseDaUnidade } from '../agent/sem-promessa-de-retorno.js';
+
 /** As fontes que têm aviso. `agenda` = a consulta marcada do cartão; `paciente_na_franquia` = o cadastro do paciente na clínica (franquia). */
 export const FONTES_COM_AVISO = ['agenda', 'memoria', 'etapa', 'paciente_na_franquia'] as const;
 export type FonteComAviso = (typeof FONTES_COM_AVISO)[number];
@@ -45,9 +47,12 @@ export const ABERTURA_DO_AVISO =
  * O texto do bloco para as fontes que falharam (sem a etiqueta XML: cada canal envolve do seu jeito). Vazio quando nada falhou. A ordem é a de `FONTES_COM_AVISO`
  * (não a de chegada), e fonte repetida ou desconhecida é ignorada: o mesmo conjunto de falhas sempre gera o mesmo texto (o prompt não varia à toa).
  */
-export function textoDoAvisoDeLeitura(falhas: readonly string[] | null | undefined): string {
+export function textoDoAvisoDeLeitura(falhas: readonly string[] | null | undefined, slug?: string | null): string {
   if (!falhas || falhas.length === 0) return '';
-  const linhas = FONTES_COM_AVISO.filter((f) => falhas.includes(f)).map((f) => `- ${AVISO_POR_FONTE[f]}`);
+  // «diga que vai confirmar.» (fim das linhas que falam de consulta) vira o pedido à equipe nas unidades da regra do «não prometer retorno»; fora delas o texto é o de sempre
+  const antes = fraseDaUnidade(null, 'leitura-falhou');
+  const depois = fraseDaUnidade(slug, 'leitura-falhou');
+  const linhas = FONTES_COM_AVISO.filter((f) => falhas.includes(f)).map((f) => `- ${antes === depois ? AVISO_POR_FONTE[f] : AVISO_POR_FONTE[f].split(antes).join(depois)}`);
   if (linhas.length === 0) return '';
   return [ABERTURA_DO_AVISO, ...linhas].join('\n');
 }

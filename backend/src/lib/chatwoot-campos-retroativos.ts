@@ -261,7 +261,7 @@ export function mudancaNaRegua(antes: ConversaRegua, depois: ConversaRegua, vist
   const D = candidatos(comoOWorker(depois, ultimaPublica), vistosDepois, ajustes).filter((k) => !retomadaSegurada(k.regra, depois.attrs, agora));
   const chavesA = new Set(A.map(chaveDe));
   const chavesD = new Set(D.map(chaveDe));
-  const noPrazo = (k: Candidato) => agora.getTime() <= limiteDe(k).getTime();
+  const noPrazo = (k: Candidato) => agora.getTime() <= limiteDe(k, ajustes?.janelas).getTime();
   return { acorda: D.filter((k) => !chavesA.has(chaveDe(k)) && noPrazo(k)).map((k) => k.regra), some: A.filter((k) => !chavesD.has(chaveDe(k)) && noPrazo(k)).map((k) => k.regra) };
 }
 

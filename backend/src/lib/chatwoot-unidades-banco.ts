@@ -6,6 +6,7 @@
 import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { aplicarEtapasDasContas, problemasDoMapa } from './chatwoot-etapas.js';
+import { lerJanelaConfigurada } from './chatwoot-regua-janela.js';
 import { aplicarConfigs, aplicarDominios, caixasSoEquipeCarregadas, configDaLinha, listasDasCaixas, linhasInertasSemConflito, mesclarComSemente, type LinhaDoBanco } from './chatwoot-unidades.js';
 
 const avisados = new Set<string>();
@@ -70,6 +71,14 @@ export async function recarregarConfigChatwoot(): Promise<void> {
         logger.warn({ slug: l.unit.slug, problemas }, 'chatwoot-unidades: unit_chatwoot.etapas inválido — a conta segue com as etapas do molde');
       }
       aplicarEtapasDasContas(dasEtapas);
+      // janela de follow-up gravada mas inválida: a unidade volta à janela de sempre (seg–sáb, 08–20 h) — o caminho que manda MAIS mensagem — então aparece no log, uma vez por motivo
+      for (const l of linhas) {
+        if (l.reguaJanela === null || l.reguaJanela === undefined || lerJanelaConfigurada(l.reguaJanela)) continue;
+        const chave = `${l.unit.slug}|regua_janela|${JSON.stringify(l.reguaJanela)}`;
+        if (avisados.has(chave)) continue;
+        avisados.add(chave);
+        logger.warn({ slug: l.unit.slug, reguaJanela: l.reguaJanela }, 'chatwoot-unidades: unit_chatwoot.regua_janela inválido — a unidade segue com a janela de sempre (seg–sáb, 08–20 h), sem a restrição de follow-up');
+      }
       ultimoErro = null;
     } catch (err) {
       // uma vez por erro diferente (banco fora do ar ou tabela ainda não migrada não pode virar uma linha de log por minuto)

@@ -12,6 +12,7 @@
 import type { Fala } from './repeticao.js';
 import { linhasSemResposta, soCortesia } from './rajada.js';
 import { perguntaPreco } from './preco-insistido.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
 
 /** Começo de pergunta sem o "?" — paciente no WhatsApp quase nunca põe. */
 const COMECA_COMO_PERGUNTA = new RegExp(
@@ -47,7 +48,7 @@ export function perguntasEmAberto(falas: ReadonlyArray<Fala>): string[] {
   return perguntas.slice(-MAX_PERGUNTAS);
 }
 
-export function renderPerguntaDoPaciente(falas: ReadonlyArray<Fala>, opts: { clinica: boolean }): string {
+export function renderPerguntaDoPaciente(falas: ReadonlyArray<Fala>, opts: { clinica: boolean; slug?: string | null }): string {
   const perguntas = perguntasEmAberto(falas);
   if (perguntas.length === 0) return '';
   return [
@@ -65,7 +66,7 @@ export function renderPerguntaDoPaciente(falas: ReadonlyArray<Fala>, opts: { cli
         ]
       : []),
     '- "Vocês atendem isso?": responda sim ou não pelo que as suas fontes dizem; se elas não disserem, diga que',
-    '  confirma com a equipe — sem inventar.',
+    fraseDaUnidade(opts.slug, 'atendem-isso'),
     '</pergunta_do_paciente>',
   ].join('\n');
 }

@@ -242,7 +242,8 @@ const BARRA_JS = String.raw`(function(){
     cont.preso = true; cont.ultima = Date.now();
     // sem resposta em 15 s: desiste (uma chamada pendurada não pode travar o contador da aba para sempre)
     var ctl = typeof AbortController === 'function' ? new AbortController() : null, limite = ctl ? setTimeout(function(){ ctl.abort(); }, 15000) : null;
-    fetch('/api/v1/accounts/' + conta + '/conversations/filter', {
+    // página 1000000 = lista vazia de propósito, com a contagem inteira (meta.all_count): o Chatwoot não monta as 25 conversas (valor único: chatwoot-contagem-leve.ts)
+    fetch('/api/v1/accounts/' + conta + '/conversations/filter?page=1000000', {
       method: 'POST',
       headers: { 'access-token': s.token, client: s.client, uid: s.uid, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(consulta()),

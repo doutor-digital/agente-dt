@@ -43,6 +43,7 @@ import { logger } from '../lib/logger.js';
 import { LLM_TIMEOUT_MS, configurarRaciocinioAnthropic, type invokeChatModel } from '../services/openai.service.js';
 import { withTimeout } from './llm-policy.js';
 import { semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
+import { juntarBlocosDoSistema } from '../lib/system-com-cache.js';
 
 export const ID_IA_BARATA_NA_FRENTE = 'ia-barata-na-frente';
 /**
@@ -121,6 +122,29 @@ export function modeloNaoPensa(modelo: string): boolean {
 /** Tirar o raciocínio (da frente) do que vai ao modelo da unidade: unidade do piloto, Anthropic e modelo que não pensa — chave ligada OU desligada. */
 export function limparRaciocinioParaAUnidade(slug: string, useAnthropic: boolean, modeloDaUnidade: string): boolean {
   return useAnthropic && UNIDADES_DO_PILOTO_IA_BARATA.includes(slug) && modeloNaoPensa(modeloDaUnidade);
+}
+
+/**
+ * A chave da frente está LIGADA nesta unidade, NESTE canal (Kommo ou CRM), mas o modelo da unidade pensa (Sonnet 5.5, Opus 5.5…): a frente fica DESLIGADA em
+ * silêncio e o modelo da unidade passa a responder TUDO — o que a frente (Haiku) respondia a custo baixo volta a ser pago ao preço dele. Quem monta o turno avisa.
+ */
+export function frenteBloqueadaPeloModelo(slug: string, useAnthropic: boolean, modeloDaUnidade: string, canal: 'kommo' | 'crm'): boolean {
+  if (!useAnthropic || modeloNaoPensa(modeloDaUnidade)) return false;
+  return (canal === 'kommo' ? iaBarataNaFrenteEstado(slug) : iaBarataNoCrmEstado(slug)) === 'ligado';
+}
+
+const frenteBloqueadaAvisada = new Set<string>();
+
+/** O aviso de `frenteBloqueadaPeloModelo`, uma vez por unidade, canal e modelo (voltar ao Sonnet 5 e depois ao 5.5 avisa de novo). */
+export function avisarSeAFrenteFoiBloqueada(slug: string, useAnthropic: boolean, modeloDaUnidade: string, canal: 'kommo' | 'crm'): void {
+  if (!frenteBloqueadaPeloModelo(slug, useAnthropic, modeloDaUnidade, canal)) return;
+  const k = `${slug}:${canal}:${modeloDaUnidade}`;
+  if (frenteBloqueadaAvisada.has(k)) return;
+  frenteBloqueadaAvisada.add(k);
+  logger.warn(
+    { unit: slug, canal, modelo: modeloDaUnidade, piloto: ID_IA_BARATA_NA_FRENTE },
+    `IA da frente: a chave está ligada, mas o modelo da unidade (${modeloDaUnidade}) pensa — a frente fica DESLIGADA e o modelo da unidade responde tudo (custo maior); só o Sonnet 5 de hoje mantém a frente`,
+  );
 }
 
 /** A frente atende nesta unidade agora: a chave ligada E as condições de `limparRaciocinioParaAUnidade` (o atendimento e o aquecedor perguntam aqui). */
@@ -398,8 +422,11 @@ export function mensagensParaOpenAI(mensagens: BaseMessage[]): BaseMessage[] {
     if (tipo === 'system') {
       if (typeof m.content === 'string') return m;
       // os blocos do sistema (prefixo em cache + parte dinâmica + nota da frente) separados por linha em branco, como texto corrido
-      const partes = m.content.map((b) => textoDe([b])).filter((t) => t.length > 0);
-      return new SystemMessage(partes.join('\n\n'));
+      // (`marcado` = o bloco leva `cache_control`: é por isso, e não pelo texto, que `juntarBlocosDoSistema` cola os 2 blocos de 1 h sem linha a mais)
+      const partes = m.content
+        .map((b) => ({ text: textoDe([b]), marcado: !!b && typeof b === 'object' && 'cache_control' in (b as object) }))
+        .filter((p) => p.text.length > 0);
+      return new SystemMessage(juntarBlocosDoSistema(partes));
     }
     if (tipo === 'ai') {
       const ia = m as AIMessage;

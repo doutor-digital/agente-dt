@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { epochDeCampoData } from './kommo.service.js';
 
 /**
- * O caso real: Cátia (Serra, 24/09/2026) pediu pra ser chamada depois de 05/10.
+ * O caso real (Serra, 24/09/2026): uma paciente pediu pra ser chamada depois de 05/10.
  * A IA gravou '2026-10-05' e o cartão mostrou 04/10, porque meia-noite UTC em
  * São Paulo ainda é o dia anterior.
  */

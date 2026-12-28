@@ -86,6 +86,8 @@ import { carregarRede, ehDoutorHernia, type UnidadeDaRede } from '../agent/rede-
 import { deveGarantirDepoisDoGuardrail } from '../agent/preco-depois-da-dor.js';
 import { criarTravaDoValor, ferramentaDoValor, FERRAMENTA_DO_VALOR } from './chatwoot-trava-preco.js';
 import { comporTravas, comprovanteNaConversa, condutaLigada, criarTravaDaPromessa, ferramentaDaConferencia, FERRAMENTA_DA_CONFERENCIA, guardaDoNome, outrasUnidadesParaMapa, passagemObrigatoria, regrasDeCondutaNoPreambulo, type PassagemObrigatoria } from './chatwoot-sofia-conduta.js';
+import { fraseDaUnidade } from '../agent/sem-promessa-de-retorno.js';
+import { jeitoDaConversa, nomeSoDepoisPelaRegraDoPreco } from '../agent/conversa-direta.js';
 
 export type { ConversaLida, PortaDoChatwoot };
 
@@ -179,7 +181,9 @@ export function resgateDaConversa(attrs: Record<string, unknown>, env: NodeJS.Pr
  * Grava a etapa do resgate (e a marca «resgate da Sofia»). Quem recusou de vez volta para «Perdido» COM `sem-follow-up`: a etiqueta entra ANTES da etapa, para a
  * régua nunca ver «Perdido» sem ela e mandar os follow-ups de 48/96/120 h a quem pediu para parar.
  */
-export async function gravarEtapaDoResgate(chat: PortaDoChatwoot, conversa: number, etapa: string, opcoes?: { semFollowUp?: boolean }): Promise<void> {
+export async function gravarEtapaDoResgate(chat: PortaDoChatwoot, conversa: number, etapa: string, opcoes?: { semFollowUp?: boolean; pediuParaParar?: boolean }): Promise<void> {
+  // pedido explícito: segura também o lembrete, e fica mesmo que a etapa não grave (não sai no `catch`)
+  if (opcoes?.pediuParaParar) await chat.adicionarEtiquetas(conversa, ['nao-perturbar']);
   if (opcoes?.semFollowUp) await chat.adicionarEtiquetas(conversa, ['sem-follow-up']);
   try {
     await chat.gravarAtributos(conversa, { etapa, [MARCA_DO_RESGATE]: etapa === ETAPA_RESGATE ? 'sim' : 'nao' });
@@ -206,6 +210,9 @@ export function recusouDeVez(falas: readonly Fala[], forte = false): boolean {
   if (classe !== 'recusa') return false;
   return !(forte && turno.length > 0 && turno.every((t) => NAO_SECO.test(t)));
 }
+
+/** pediu para parar de receber («pare de me mandar»), e não apenas recusou */
+export const pediuParaParar = (falas: readonly Fala[]): boolean => classificarFala(falasDoUltimoTurno(soODigitado(falas))) === 'parar-contato';
 
 /** o paciente falou de falecimento/luto: caso para a equipe, a etapa não anda (nem para «Resgate», nem de volta a «Perdido») */
 export const falouDeLuto = (falas: readonly Fala[]): boolean => classificarFala(falasDoUltimoTurno(soODigitado(falas))) === 'obito';
@@ -457,8 +464,8 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
     const conferirHorario = async (data: string, hora: string): Promise<string | null> => {
       const feriado = feriadoNacional(data);
       if (feriado) return `${dataPorExtenso(data)} é feriado nacional (${feriado}) — a clínica não abre. NÃO marque nesse dia; consulte horários em outro dia útil.`;
-      if (!unit.spineEnabled || !unit.spineToken) return 'Agenda não conectada. NÃO confirme nada — diga que a equipe conclui o agendamento.';
-      if (unit.spineAiPaused) return 'AGENDAMENTO PAUSADO pela recepção. A consulta NÃO foi marcada. Explique que houve uma intercorrência na agenda e que a equipe confirma o horário em seguida. NÃO diga que está agendado.';
+      if (!unit.spineEnabled || !unit.spineToken) return `Agenda não conectada. NÃO confirme nada — ${fraseDaUnidade(unit.slug, 'agenda-nao-conectada-agendar')}`;
+      if (unit.spineAiPaused) return `AGENDAMENTO PAUSADO pela recepção. A consulta NÃO foi marcada. Explique que ${fraseDaUnidade(unit.slug, 'agendar-agenda-pausada')}NÃO diga que está agendado.`;
       const dividida = await deps.contaDividida(unit);
       if (dividida) return dividida;
       const { erro, slots } = await deps.grade(unit, data);
@@ -674,7 +681,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
       const ok = await passarParaEquipe(motivo.slice(0, LIMITE_DO_MOTIVO));
       return ok
         ? `${seco ? '[SECO] ' : ''}Conversa passada para a equipe. Diga ao paciente, em uma frase, que a equipe continua o atendimento por aqui.`
-        : 'NÃO consegui avisar a equipe agora. NÃO prometa retorno; diga que vai verificar.';
+        : fraseDaUnidade(unit.slug, 'pausar-falhou');
     },
   });
 
@@ -819,6 +826,8 @@ export interface ResultadoDaSofia {
   resgatar?: boolean;
   /** só no LIGADO: a conversa que a Sofia pôs em «Resgate» e o paciente recusou de vez volta para «Perdido» DEPOIS de a resposta sair (quem envia grava) */
   devolverAPerdido?: boolean;
+  /** a última fala pede para parar de receber mensagem (não é só recusa): a volta a «Perdido» leva `nao-perturbar` */
+  pediuParaParar?: boolean;
   /** só no LIGADO: o paciente mandou comprovante de pagamento e a Sofia não passou a conversa — quem envia a resposta a passa para a equipe (o mesmo `passarParaEquipe` do alerta) */
   passagemObrigatoria?: PassagemObrigatoria;
 }
@@ -1031,7 +1040,7 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
       ...(travaDoValor ? [ferramentaDoValor(p.unit)] : []),
     ],
     // o «VOLTOU a escrever… reconheça» é só da 1ª rodada (a conversa ainda em «Perdido»); em «Resgate» a Sofia já o acolheu e não repete
-    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto, jaRespondido: p.jaRespondido, leituraDeAnexo: temLeituraDeAnexo(p.falas), cidadeSabida: cidadeSabida || !!p.continuacao, cidadeDoCartao }) + (conduta ? regrasDeCondutaNoPreambulo() : ''),
+    preambulo: preambuloDoChatwoot({ modo: p.modo, unitNome: p.unit.name, telefone: p.lida.telefone, resgate: valendo && resgate?.mover ? resgate : null, continuacao: p.continuacao, contexto: p.contexto, jaRespondido: p.jaRespondido, leituraDeAnexo: temLeituraDeAnexo(p.falas), cidadeSabida: cidadeSabida || !!p.continuacao, cidadeDoCartao }) + (conduta ? regrasDeCondutaNoPreambulo(process.env, { nomeSoDepois: nomeSoDepoisPelaRegraDoPreco(jeitoDaConversa(p.unit, FERRAMENTAS_DO_CHATWOOT)) }) : ''),
     maxVoltas: 8,
     ...(p.coletor ? { coletor: p.coletor } : {}),
     // o trace do banco (só quando o rastro abriu): as chamadas ao modelo ficam em llm_calls ligadas ao turno; ausente = `trace_id` nulo, como sempre
@@ -1214,6 +1223,7 @@ async function rodarSofiaDoChatwootNoTurno(p: PedidoDaSofia, deps: DepsDaRodada,
     precoSegurado,
     resgatar,
     devolverAPerdido,
+    pediuParaParar: devolverAPerdido && pediuParaParar(p.falas),
     // só no LIGADO: o comprovante que a rodada viu e o modelo não passou — quem envia a resposta passa a conversa
     ...(passagem && p.modo === 'ligado' ? { passagemObrigatoria: passagem } : {}),
     ...(soMarca && !mensagemPadrao ? { soMarca: true as const } : {}),

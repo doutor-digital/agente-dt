@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { handleKommoWebhook } from '../controllers/webhook.controller.js';
 import { sessionStatsHandler } from '../controllers/session-stats.controller.js';
 import { resultadosHandler, recalcularResultadosHandler } from '../controllers/resultados.controller.js';
+import { checklistHandler, marcarItemHandler, definirEntregaHandler } from '../controllers/checklist-clinica.controller.js';
 import { funcionamentoHandler } from '../controllers/funcionamento.controller.js';
 import { slaReportHandler } from '../controllers/sla-report.controller.js';
 import { handleSalesbotWebhook } from '../controllers/salesbot.controller.js';
@@ -172,6 +173,7 @@ import {
 } from '../controllers/funil.controller.js';
 import { relatoriosLeadsHandler } from '../controllers/relatorios.controller.js';
 import { numerosHandler } from '../controllers/numeros.controller.js';
+import { seletorContaHandler } from '../controllers/seletor-conta.controller.js';
 import { gruposArquivoHandler, gruposDisponiveisHandler, gruposEnviarHandler, gruposEscolherHandler, gruposLidaHandler, gruposListaHandler, gruposMensagensHandler, gruposNaoLidasHandler } from '../controllers/crm-grupos.controller.js';
 import { resgateAcaoHandler, resgateAcessoHandler, resgateLeadHandler, resgateLerHandler } from '../controllers/resgate-crm.controller.js';
 import { agendarDadosHandler, agendarEstadoHandler, agendarGravarHandler, agendarHorariosHandler } from '../controllers/cadastrar-agendar.controller.js';
@@ -537,6 +539,8 @@ apiRouter.post('/public/agendar', agendarGravarHandler);
 apiRouter.get('/public/relatorios/leads', relatoriosLeadsHandler);
 // «Números» (11/12): só leitura, só gestão (403 para os demais)
 apiRouter.get('/public/funil/numeros', numerosHandler);
+// «Em qual clínica entrar?» (16/12): as contas da pessoa + o estado dos 3 selos; só leitura; nasce DESLIGADO (só e-mail de CHATWOOT_SELETOR_CONTA_EMAILS; senão 404 «desligado»)
+apiRouter.get('/public/funil/contas-status', seletorContaHandler);
 // «Resgate» (14/12): a lista de resgate da unidade da conta, com o login do Chatwoot; lê e acrescenta linhas no RH. Chave por unidade (nasce desligada): 404 «desligado» enquanto não for ligada
 apiRouter.get('/public/funil/resgate', resgateLerHandler);
 // «posso abrir o Resgate?» (atalho da barra de baixo do celular): a mesma conferência da lista, sem ler o RH e sem devolver paciente
@@ -746,6 +750,10 @@ apiRouter.get('/units/:id/stats', requireUnitAccess, unitStatsHandler);
 // Livro de resultados: o que a IA fez por conversa e o que aconteceu depois (Kommo + franquia).
 apiRouter.get('/units/:id/resultados', requireUnitAccess, resultadosHandler);
 apiRouter.post('/units/:id/resultados/recalcular', requireUnitAccess, recalcularResultadosHandler);
+// Checklist da clínica nova (CRM Atende + IA): uso interno da Doutor Digital, só administrador geral.
+apiRouter.get('/units/:id/checklist', requireSuperAdmin, checklistHandler);
+apiRouter.put('/units/:id/checklist/itens/:itemId', requireSuperAdmin, marcarItemHandler);
+apiRouter.put('/units/:id/checklist/entrega', requireSuperAdmin, definirEntregaHandler);
 apiRouter.get('/units/:id/funcionamento', requireUnitAccess, funcionamentoHandler);
 apiRouter.get('/units/:id/pausa', requireUnitAccess, unitPausaGetHandler);
 apiRouter.post('/units/:id/pausa', requireUnitAccess, unitPausarHandler);

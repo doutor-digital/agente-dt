@@ -31,6 +31,11 @@ export interface ContextoDaSimulacao {
   hostDaFranquia?: string;
   /** Quantas escritas foram tentadas/simuladas na rodada inteira (sem deduplicar). Só estatística: para saber o que UMA ferramenta fez, use `emUmaChamada`. */
   escritas: number;
+  /**
+   * As chamadas Anthropic desta rodada vão pela fila de LOTE (50 % do preço, resposta em minutos; ver `lib/anthropic-lote.ts`). SÓ para bateria/rotina
+   * sem ninguém esperando: a página de teste (uma pessoa olhando a tela) nunca liga isto.
+   */
+  lote?: boolean;
 }
 
 const armazenamento = new AsyncLocalStorage<ContextoDaSimulacao>();
@@ -50,9 +55,9 @@ export function rodarNaSimulacao<T>(
   id: string,
   cartao: ContextoDaSimulacao['cartao'],
   fn: (contexto: ContextoDaSimulacao) => Promise<T>,
-  opcoes: { hostDaFranquia?: string } = {},
+  opcoes: { hostDaFranquia?: string; lote?: boolean } = {},
 ): Promise<T> {
-  const contexto: ContextoDaSimulacao = { id, cartao, efeitos: [], custoUsd: 0, chamadasAoModelo: 0, escritas: 0, hostDaFranquia: opcoes.hostDaFranquia };
+  const contexto: ContextoDaSimulacao = { id, cartao, efeitos: [], custoUsd: 0, chamadasAoModelo: 0, escritas: 0, hostDaFranquia: opcoes.hostDaFranquia, ...(opcoes.lote ? { lote: true } : {}) };
   return armazenamento.run(contexto, () => fn(contexto));
 }
 

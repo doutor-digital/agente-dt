@@ -18,6 +18,7 @@ import { fusoDaUnidade } from '../lib/fuso.js';
 import { capturaUnificada, coergirValor, descricaoRegistrarCampo } from './captura-unificada.js';
 import { sofiaNaoGravaTipoDeLead } from '../lib/tipo-lead-chegada.js';
 import { ehRegraDeQualificacao } from './carimbos-do-agendamento.js';
+import { aplicarReguaNaEscrita } from '../lib/regua-quente-leitura.js';
 import { aguardarMarcacaoDaIa, ehCarimboDeMarcacaoDaIa } from '../lib/marcacao-da-ia-no-turno.js';
 import { classificarMotivoHandoff } from '../lib/motivo-handoff.js';
 import { CAMPOS_DIGITAL, carimbarHumanoAssumiu, gravarCampoDigital } from '../services/lead-metrics.service.js';
@@ -44,6 +45,7 @@ import {
 } from './sinal-de-alerta.js';
 import { avisoRecente, marcarAviso } from '../lib/aviso-dedupe.js';
 import { TIPOS_NAO_PACIENTE, marcarNaoPaciente, textoParaOModelo } from '../lib/nao-paciente.js';
+import { descricaoDoPausarIa } from './sem-promessa-de-retorno.js';
 
 /** No Kommo, 142 e 143 existem em TODO funil: ganho e perdido. */
 /** Motivo de pausa com cara de sinal de alerta, além de CONDICAO_SINAL_DE_ALERTA — só para a origem da pausa (#393). */
@@ -178,7 +180,12 @@ export function buildTools({
   evidenciaDoNome,
   seco,
 }: BuildToolsArgs) {
-  const desc = (name: string) => descriptionOverrides[name] || DEFAULT_TOOL_DESCRIPTIONS[name];
+  // A descrição que vale é a gravada em `agent_configs` (copiada do padrão na 1ª rodada da unidade): ela vence o padrão daqui. O caso (e) do `pausar_ia` («não sei e não está
+  // nas fontes») entra, por isso, NA HORA DE MONTAR a ferramenta, e só nas unidades da regra (ver sem-promessa-de-retorno.ts).
+  const desc = (name: string) => {
+    const texto = descriptionOverrides[name] || DEFAULT_TOOL_DESCRIPTIONS[name];
+    return name === 'pausar_ia' && texto ? descricaoDoPausarIa(unit?.slug, texto) : texto;
+  };
 
   // Ponte entre `consultar_horarios` e o safety-net do `pausar_ia`. Preenchida mais
   // abaixo, quando as tools de agenda são montadas — por isso é um objeto mutável e
@@ -1666,6 +1673,15 @@ export async function gravarCampoDaRegra({
     payload: { leadId, fieldId: rule.kommoFieldId, fieldName: rule.kommoFieldName, fieldType, value },
   });
 
+  // Chave `regua-quente`: «Quente» sem prova de intenção vira «Morno», seja qual for o modelo. Desligada: `gravar` = o pedido, sem ler nada.
+  let nota = '';
+  if (unit) {
+    const regua = await aplicarReguaNaEscrita({ unit, rule, value, leadId, kommo, recorder });
+    if (regua.acao === 'nao-gravar') return `OK — "${rule.kommoFieldName}" mantido como está (${regua.porque}).`;
+    if (regua.acao === 'segurar') nota = ` Gravado como "${regua.valor}" (${regua.porque}).`;
+    value = regua.valor;
+  }
+
   try {
     await kommo.setLeadCustomFieldValue(
       leadId,
@@ -1730,7 +1746,7 @@ export async function gravarCampoDaRegra({
       }
     }
 
-    return `OK — "${rule.kommoFieldName}" gravado (${latency}ms)${titleNote}.`;
+    return `OK — "${rule.kommoFieldName}" gravado (${latency}ms)${titleNote}.${nota}`;
   } catch (err) {
     const latency = Math.round(performance.now() - t0);
     const msg = err instanceof Error ? err.message : String(err);

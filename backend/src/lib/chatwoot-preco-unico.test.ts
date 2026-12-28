@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
-import { AVISO_DE_PRECO_SEGURADO, precosDaUnidade, valoresForaDaConfiguracao } from './chatwoot-preco-unico.js';
+import { AVISO_DE_PRECO_SEGURADO as AVISO_DE_ANTES, avisoDePrecoSegurado, precosDaUnidade, valoresForaDaConfiguracao } from './chatwoot-preco-unico.js';
 import { rodarSofiaDoChatwoot, type ConversaLida, type PortaDoChatwoot } from './chatwoot-sofia.js';
 import { etapaParaPassagem, novaMemoriaDaIa, rodarSofia, type PortasDaIa } from './chatwoot-ia.js';
 import type { Estado } from './automacoes-estado.js';
@@ -112,6 +112,15 @@ function portas(r: Awaited<ReturnType<typeof sofia>>, o: { falhaAviso?: boolean;
   return { p, publicas, notas, equipe, eventos, lidasNaPassagem, recebidos };
 }
 const M = { conversa: 12, caixa: 2, slug: 'doutor-hernia-parauapebas', audios: [] as string[] };
+// Parauapebas está na regra do «não prometer retorno» (Suzanne, 22/12): o aviso é o da regra; Salto, Tatuí e as outras seguem com `AVISO_DE_ANTES`
+const AVISO_DE_PRECO_SEGURADO = avisoDePrecoSegurado(M.slug);
+
+test('o aviso de preço segurado: dentro da regra não promete «já te falo»; fora dela é o de antes, palavra por palavra', () => {
+  assert.match(AVISO_DE_PRECO_SEGURADO, /Vou pedir pra equipe te responder isso por aqui/);
+  assert.doesNotMatch(AVISO_DE_PRECO_SEGURADO, /Já te falo/);
+  for (const slug of ['doutor-hernia-salto', 'doutor-hernia-tatui', 'doutor-hernia-caxias']) assert.equal(avisoDePrecoSegurado(slug), AVISO_DE_ANTES, slug);
+  assert.equal(AVISO_DE_ANTES, 'Sobre o valor, deixa eu confirmar direito com a nossa equipe pra não te passar informação errada 🙏 Já te falo por aqui, tá bem?');
+});
 
 test('rodada LIGADA com valor fora da tabela: a mensagem NÃO sai, só o aviso; a conversa vai para a equipe; a nota traz o que ela ia dizer', async () => {
   const r = await sofia('A consulta é R$ 280 no dia.', 'ligado');

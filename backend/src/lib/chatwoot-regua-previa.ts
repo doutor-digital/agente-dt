@@ -130,7 +130,7 @@ export async function previaDaCaixa(
     const { vistos } = atualizarVistos(c, vistosPorConversa.get(c.id) ?? new Map(), agora, partida);
     const feitos = new Set<string>(feitosPorConversa.get(c.id) ?? []);
     for (const id of irmas) for (const f of feitosPorConversa.get(id) ?? []) feitos.add(f);
-    const dela = previaDaConversa(c, { vistos, feitos }, agora, horas, unidade, ajustes.regua, ajustes.desligados);
+    const dela = previaDaConversa(c, { vistos, feitos }, agora, horas, unidade, unidade.janelas ? { ...ajustes.regua, janelas: unidade.janelas } : ajustes.regua, ajustes.desligados);
     // o Kommo só é conferido para quem FALARIA com o paciente (mensagem com texto), como no worker
     const falariam = dela.filter((l) => !l.interna && l.faltando.length === 0);
     if (falariam.length && portas.kommo && c.telefone) {

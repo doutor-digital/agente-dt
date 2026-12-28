@@ -8,6 +8,7 @@ import { ErroDeEntrada } from '../franquia-mcp/travas.js';
 import { criarCobranca, EVENTO_OPERACAO, type PedidoDeCobranca } from './asaas-escrita.js';
 import { asaasCobranca } from './asaas.js';
 import { cabecalhoDaConta, contaDeEscrita } from './asaas-escrita.js';
+import { asaasEscrever } from '../lib/integracoes/asaas-escrita.js';
 import { mascararDestinoDoPedido } from './asaas-escrita.js';
 import { registrarEscritaAsaas } from './asaas-ferramentas.js';
 import { cancelarCobranca, editarCliente, editarCobranca, estornarCobranca, limitesEDestinos, transferir } from './asaas-operacoes.js';
@@ -723,4 +724,20 @@ test('estornos anteriores: rota de lista fora do ar e cobrança com refunds NULO
   assert.equal(nulo.f.posts().length, 0);
   const vazio = montar({ pagamentos: [{ ...PAGA }], falhas: [{ metodo: 'GET', caminho: /refunds$/, erro: new ErroHttp('Asaas 503', 503) }] });
   assert.equal(((await estornarCobranca(vazio.ctx, Q, { unidade: 'serra', cobrancaId: PAGA.id }, vazio.registrar)) as any).estornado, true);
+});
+
+test('caminho de PRODUÇÃO: cancelar cobrança com id novo (pay_0_...) passa pela lista fechada de rotas e chega ao Asaas como DELETE', async () => {
+  const novo = 'pay_0_bcbwo3eusl02za';
+  const m = montar({ pagamentos: [{ ...PENDENTE, id: novo }] });
+  const saidas: Array<{ url: string; method?: string }> = [];
+  const fetcher = (async (url: string, init: RequestInit) => {
+    saidas.push({ url, method: init.method });
+    return new Response(JSON.stringify({ deleted: true, id: novo }), { status: 200 });
+  }) as unknown as typeof fetch;
+  (m.f.conta as any).escrita.enviar = (metodo: 'POST' | 'PUT' | 'DELETE', caminho: string, corpo?: Record<string, unknown>) => asaasEscrever('c-prod', 'aact_chave_falsa_1234567890', metodo, caminho, corpo, fetcher);
+  const r = (await cancelarCobranca(m.ctx, Q, { unidade: 'serra', cobrancaId: novo }, m.registrar)) as any;
+  assert.equal(r.cancelada, true);
+  assert.equal(saidas.length, 1);
+  assert.equal(saidas[0]!.method, 'DELETE');
+  assert.match(saidas[0]!.url, /\/payments\/pay_0_bcbwo3eusl02za$/);
 });

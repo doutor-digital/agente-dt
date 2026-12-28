@@ -25,22 +25,25 @@
  * NUNCA mexe quando: o pedido é do tratamento/sessões (renderPrecoDasSessoes cuida), a conversa já foi passada à equipe/marcada neste turno, há sinal de alerta
  * (o passe troca a resposta), o paciente já faz tratamento ou o turno é de despedida.
  */
-import { UNIDADES_DA_REGRA_DE_PRECO } from '../lib/automacoes.js';
+import { UNIDADES_COM_REGRA_DE_PRECO_PROPRIA, UNIDADES_DA_REGRA_DE_PRECO, unidadeTemATravaDoValor } from '../lib/automacoes.js';
 import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
 import { canonizarFatos } from '../services/fatos-canonicos.js';
 import { horariosOferecidos, horariosQueJaPassaram, perguntaTurnoSemHorario } from './horario-oferecido.js';
 import { falaDeConvenio } from './convenio-no-turno.js';
 import { cobraRespostaDoValor, contarPerguntasDePrecoDaConsulta, insistenciaNoPreco, perguntaPrecoDaConsulta, precoDasSessoesEmAberto, type Insistencia } from './preco-insistido.js';
-import { FALLBACK_PRECO } from './guardrail.js';
+import { fraseDePrecoSegurado } from './sem-promessa-de-retorno.js';
 import { temQueixaClinica } from './rajada.js';
 import type { Fala } from './repeticao.js';
 
 export const ID_PRECO_DEPOIS_DA_DOR = 'preco-depois-da-dor';
-export { UNIDADES_DA_REGRA_DE_PRECO };
+export { UNIDADES_COM_REGRA_DE_PRECO_PROPRIA, UNIDADES_DA_REGRA_DE_PRECO };
 
-/** O estado da chave numa unidade. Fora da lista é SEMPRE `desligado` (a tela mostra «fora», o código também recusa); sem linha gravada e sem `.env`, desligado. */
+/**
+ * O estado da chave numa unidade. Fora das listas é SEMPRE `desligado` (a tela mostra «fora», o código também recusa); sem linha gravada e sem `.env`, desligado.
+ * As listas são duas, de propósito: as 9 da Suzanne (e gêmeas) e as de regra de preço própria (Boa Vista) — `unidadeTemATravaDoValor` une as duas aqui, na hora.
+ */
 export function precoDepoisDaDorEstado(slug: string | null | undefined, env: NodeJS.ProcessEnv = process.env): Estado {
-  if (!slug || !UNIDADES_DA_REGRA_DE_PRECO.includes(slug)) return 'desligado';
+  if (!slug || !unidadeTemATravaDoValor(slug)) return 'desligado';
   return estadoDaAutomacao(slug, ID_PRECO_DEPOIS_DA_DOR, env.PRECO_DEPOIS_DA_DOR_SLUGS);
 }
 
@@ -53,10 +56,10 @@ export const guardrailVenceOValor = (triggered: readonly string[]): boolean => t
 
 /**
  * Depois do guardrail: a garantia do valor deve rodar? Só quando ele REESCREVEU, a reescrita não é de segurança (`preco:` = a resposta tinha valor fora do catálogo e virou a frase «deixa eu
- * confirmar direito o valor»: antepor o valor a ela se contradiria) e o texto que ficou não é a `FALLBACK_PRECO`. Um lugar só para o Kommo (graph.ts) e o CRM (chatwoot-sofia.ts).
+ * confirmar direito o valor»: antepor o valor a ela se contradiria) e o texto que ficou não é a frase de preço segurado (`FALLBACK_PRECO`, em qualquer das duas versões). Um lugar só para o Kommo (graph.ts) e o CRM (chatwoot-sofia.ts).
  */
 export function deveGarantirDepoisDoGuardrail(g: { rewritten: boolean; triggered: readonly string[]; text: string }): boolean {
-  return g.rewritten && !guardrailVenceOValor(g.triggered) && g.text.trim() !== FALLBACK_PRECO.trim();
+  return g.rewritten && !guardrailVenceOValor(g.triggered) && !fraseDePrecoSegurado().some((f) => g.text.trim() === f.trim());
 }
 
 export type MotivoDoValor = 'contou-a-dor' | Insistencia;
@@ -256,11 +259,20 @@ export function avaliarValorDaConsulta(e: EntradaDoValor): VereditoDoValor {
   return { dispara: true, motivo, dorVia };
 }
 
-/** Em que termos o motivo vai para a instrução e para o rastro. */
+/**
+ * Em que termos o motivo vai para a INSTRUÇÃO ao modelo. Neutro de propósito (Recife, 22/12): quem lê isto repete ao paciente o que lê, então nenhum motivo diz «2ª vez»
+ * nem «ele já perguntou». O rastro (que só a equipe lê) tem o seu texto em `PORQUE_NO_RASTRO`.
+ */
 export const PORQUE_DO_VALOR: Record<MotivoDoValor, string> = {
   'contou-a-dor': 'ele já contou o que sente',
-  perguntou_de_novo: 'é a 2ª vez que ele pergunta o valor',
+  perguntou_de_novo: 'ele quer saber o valor agora',
   pediu_so_o_valor: 'ele disse que só quer o valor ou que não quer contar',
+};
+
+/** Os mesmos motivos para o TÍTULO do passo no rastro (lido só pela equipe, nunca pelo modelo): aqui pode dizer que ele perguntou de novo. */
+export const PORQUE_NO_RASTRO: Record<MotivoDoValor, string> = {
+  ...PORQUE_DO_VALOR,
+  perguntou_de_novo: 'ele perguntou o valor de novo',
 };
 
 /** O texto do valor para a instrução: a frase das fontes da unidade, ou a ordem de usar o que está nas fontes (sem número escrito aqui). */
@@ -269,10 +281,18 @@ function comoDizerOValor(frase: string | null): string {
 }
 
 /**
+ * Unidade com TAXA DE RESERVA OBRIGATÓRIA (`spineBookingRequiresPayment`, Boa Vista): o horário só é garantido com o antecipado por Pix, que abate do total. O pedido do antecipado vai
+ * junto dos horários, no passo 4 da instrução (sem número aqui: o valor é o da frase das fontes) e a conversa não oferece pagar tudo na clínica nem escolher entre Pix e no dia.
+ */
+export const AVISO_DA_TAXA_DOS_HORARIOS =
+  '4. logo depois dos horários, em UMA frase, diga que para garantir o horário é preciso o valor antecipado no Pix (a «taxa de agendamento»), que já faz parte do total (não é um acréscimo). ' +
+  'Aqui a vaga só existe depois desse pagamento: NÃO ofereça pagar a consulta inteira na clínica ou no dia, NÃO pergunte «Pix ou na clínica», NÃO diga que dá para marcar e pagar depois. Sem a chave Pix agora: ela vai na mensagem seguinte, depois que ele escolher o horário;';
+
+/**
  * O pedido ao modelo para refazer. `resposta` (opcional) vai DENTRO do texto quando o modelo não vê a anterior (o CRM tira a resposta reprovada do histórico);
  * no Kommo a resposta reprovada continua no histórico e fica de fora.
  */
-export function instrucaoRefazerComOValor(a: { motivo: MotivoDoValor; frase: string | null; resposta?: string }): string {
+export function instrucaoRefazerComOValor(a: { motivo: MotivoDoValor; frase: string | null; resposta?: string; taxaObrigatoria?: boolean }): string {
   const cabeca = a.resposta
     ? `O sistema leu a resposta abaixo, que AINDA NÃO foi enviada:\n\nSUA RESPOSTA:\n«${a.resposta.trim().slice(0, 1500)}»\n\n`
     : '';
@@ -284,8 +304,12 @@ export function instrucaoRefazerComOValor(a: { motivo: MotivoDoValor; frase: str
     '1. uma frase curta de acolhimento (se ele contou a dor, com as palavras dele), SEM perguntar da dor de novo;\n' +
     `2. o valor da consulta, na mesma mensagem: ${comoDizerOValor(a.frase)}. Só o valor da CONSULTA — nunca o do tratamento ou das sessões;\n` +
     '3. dois horários REAIS: se você ainda não consultou a agenda neste turno, chame consultar_horarios antes de escrever; nunca invente horário nem escreva «manhã ou tarde?»;\n' +
-    '4. termine com UMA pergunta curta (qual dos horários fica melhor).\n' +
+    (a.taxaObrigatoria
+      ? // Boa Vista: a vaga só existe depois da taxa. O pedido do antecipado vai NESTA mensagem, junto dos horários, e nunca como escolha entre pagar antes ou no dia.
+        `${AVISO_DA_TAXA_DOS_HORARIOS}\n` + '5. termine com UMA pergunta curta (qual dos horários fica melhor).\n'
+      : '4. termine com UMA pergunta curta (qual dos horários fica melhor).\n') +
     'NÃO escreva «já te explico», «só me conta antes», «antes de te passar o valor» nem «mas antes me conta»: o adiamento acabou, o valor vai NESTA mensagem. ' +
+    'NÃO comente que o paciente já perguntou, nem a repetição ou a insistência («como eu disse», «vou direto ao ponto», «é a segunda vez»): este aviso é só para você; responda com simpatia, como se fosse a 1ª vez. ' +
     'Responda só com a mensagem final ao paciente.'
   );
 }
@@ -303,7 +327,7 @@ export function anteporOValor(texto: string, frase: string | null): string {
 
 /** A frase (sem texto de paciente) que vai ao rastro quando a trava age. */
 export function tituloDoPasso(a: { motivo: MotivoDoValor; resultado: 'refeita' | 'seco' | 'refeita-sem-valor' | 'refeita-com-ferramenta' | 'falhou' | 'sem-voltas' | 'plano-b' | 'mudou-o-turno' | 'valor-pelo-codigo' }): string {
-  const base = `💲 Valor da consulta depois da dor (${PORQUE_DO_VALOR[a.motivo] ?? PORQUE_DO_VALOR['contou-a-dor']})`;
+  const base = `💲 Valor da consulta depois da dor (${PORQUE_NO_RASTRO[a.motivo] ?? PORQUE_NO_RASTRO['contou-a-dor']})`;
   switch (a.resultado) {
     case 'seco':
       return `${base} — SECO: a resposta saiu sem o valor e seria refeita`;

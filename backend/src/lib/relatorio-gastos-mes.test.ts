@@ -65,6 +65,15 @@ test('OpenAI: preço de lista por milhão (gpt-4o 2,50/10; mini 0,15/0,60; 4.1-m
   assert.equal(custoRecalculado('modelo-desconhecido', { ...u, registrado: 3.21 }), 3.21);
 });
 
+test('Sonnet 5.5 no relatório: leitura de cache a 0,10 (o Sonnet 5 a 0,20) e NÃO é confundido com o Sonnet 5 pelo prefixo', () => {
+  assert.equal(modeloNormalizado('claude-sonnet-5-5'), 'claude-sonnet-5-5');
+  assert.equal(modeloNormalizado('claude-sonnet-5-5-20270101'), 'claude-sonnet-5-5');
+  assert.equal(modeloNormalizado('claude-sonnet-5-20261001'), 'claude-sonnet-5');
+  const u = { ...SEM_USO, temUso: true, entrada: 1e6, saida: 1e6, cacheLeitura: 1e6, cacheGravado: 2e6, cache5m: 1e6, cache1h: 1e6 };
+  assert.equal(Math.round(custoRecalculado('claude-sonnet-5-5', u) * 100) / 100, 18.6); // 2+10+0,1+2,5+4
+  assert.equal(Math.round(custoRecalculado('claude-sonnet-5', u) * 100) / 100, 18.7);
+});
+
 test('Anthropic recalculado: 1M de cada = 2+10+0,2+2,5+4 (gravação sem detalhe 5m/1h conta como 5 min)', () => {
   const u = { ...SEM_USO, temUso: true, entrada: 1e6, saida: 1e6, cacheLeitura: 1e6, cacheGravado: 2e6, cache5m: 1e6, cache1h: 1e6 };
   assert.equal(Math.round(custoRecalculado('claude-sonnet-5', u) * 100) / 100, 18.7);
@@ -73,6 +82,13 @@ test('Anthropic recalculado: 1M de cada = 2+10+0,2+2,5+4 (gravação sem detalhe
   // sem bloco de uso: vale o gravado; sem gravado, os tokens
   assert.equal(custoRecalculado('claude-sonnet-5', { ...SEM_USO, registrado: 0.5 }), 0.5);
   assert.equal(custoRecalculado('claude-sonnet-5', { ...SEM_USO, promptTokens: 1e6, completionTokens: 1e6 }), 12);
+});
+
+test('lote (provider *:lote): o recalculado a preço de lista vale METADE; o registrado (já gravado pela metade) não é cortado de novo', () => {
+  const u = { ...SEM_USO, temUso: true, entrada: 1e6, saida: 1e6, cacheLeitura: 1e6, cacheGravado: 2e6, cache5m: 1e6, cache1h: 1e6 };
+  assert.equal(Math.round(custoRecalculado('claude-sonnet-5', { ...u, lote: true }) * 100) / 100, 9.35);
+  assert.equal(Math.round(custoRecalculado('claude-sonnet-5', { ...SEM_USO, promptTokens: 1e6, completionTokens: 1e6, lote: true }) * 100) / 100, 6);
+  assert.equal(custoRecalculado('claude-sonnet-5', { ...SEM_USO, registrado: 0.5, lote: true }), 0.5);
 });
 
 test('clínica: slug de resgate/financeiro vira a clínica; unit_id nulo = Timbó', () => {

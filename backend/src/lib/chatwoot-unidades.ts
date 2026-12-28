@@ -19,6 +19,8 @@
  * SEGREDO NUNCA MORA AQUI: o token da Meta e o dataset ficam no ambiente (`META_ADS_TOKEN_<SUFIXO>`); aqui só o SUFIXO.
  */
 
+import { JANELA_DA_REDE_SUZANNE, lerJanelaConfigurada, type ConfigDaJanela } from './chatwoot-regua-janela.js';
+
 export type TipoDeCaixa = 'cloud' | 'evolution' | 'historico';
 
 export interface CaixaConfig {
@@ -68,6 +70,13 @@ export interface DadosDosModelos {
   /** link do mapa ("Como chegar") */
   mapa: string;
   telefone?: string;
+  /**
+   * PREFIXO CURTO DOS MODELOS NA META («imp_»), para a unidade cujos modelos foram criados pela Kapso: ela nomeia `<curto>_<chave>_<6 letras/dígitos aleatórios>`
+   * (`imp_consulta_lembrete_vespera_5avbzs`) em vez do `<prefixo>_<chave>` da régua (`imperatriz_consulta_lembrete_vespera`). Só vale se estiver escrito AQUI: o
+   * sistema nunca adivinha o prefixo pelos modelos da caixa (duas unidades na mesma WABA mandariam o endereço da outra). Mora neste JSON, como o `demo`, para não
+   * exigir migration. Minúsculas/dígitos terminando em «_»; igual ao de OUTRA unidade, ou inválido, é ignorado (`prefixoCurtoDaCaixa`).
+   */
+  prefixoMetaCurto?: string;
   /** "R$ 350" — só os modelos que citarem valor fixo usam; a régua atual manda o valor por variável */
   valorConsulta?: string;
   valorComSinal?: string;
@@ -101,6 +110,11 @@ export interface ConfigChatwootUnidade {
   envSufixo: string;
   dadosModelos: DadosDosModelos;
   caixas: CaixaConfig[];
+  /**
+   * Janela de envio de follow-up/resgate da régua do CRM (`unit_chatwoot.regua_janela`): `{ dias: [0..6], inicio: 8, fim: 21, feriados: false }` (rede da Suzanne desde 26/12/2026). Ausente = a de sempre
+   * (seg–sáb, 08–20 h). Serviço (lembrete, confirmação, sinal) NÃO usa esta janela. Ver `chatwoot-regua-janela.ts`.
+   */
+  reguaJanela?: ConfigDaJanela;
 }
 
 /** O que estava escrito no código antes desta mudança. Não editar para "ajustar": o teste compara com o comportamento antigo. */
@@ -127,6 +141,8 @@ export const SEMENTE_PARAUAPEBAS: ConfigChatwootUnidade = {
     { id: 3, tipo: 'cloud' }, // WhatsApp Cloud via Kapso (13/11/2026)
     { id: 4, tipo: 'historico' }, // histórico antigo do app do celular, importado do Kapso (canal API, não envia nada)
   ],
+  // Parauapebas é da rede da Suzanne: sem linha no banco (boot, banco fora do ar) a régua dela usa a mesma janela de follow-up da rede (todo dia, 08–21 h; o banco foi ajustado em 26/12/2026)
+  reguaJanela: JANELA_DA_REDE_SUZANNE,
 };
 
 // ── validação (pura) ─────────────────────────────────────────────────────────────────────────────
@@ -594,6 +610,44 @@ export function nomeDoModeloNaMeta(nomeBase: string, prefixoDaUnidade: string | 
   return nomeBase.startsWith(PREFIXO_BASE_DOS_MODELOS) ? prefixoDaUnidade + nomeBase.slice(PREFIXO_BASE_DOS_MODELOS.length) : nomeBase;
 }
 
+const FORMATO_DO_PREFIXO = /^[a-z][a-z0-9]{1,15}_$/;
+
+/**
+ * O prefixo curto dos modelos da Kapso NESTA caixa (`dadosModelos.prefixoMetaCurto`). undefined quando: a caixa não é de unidade nenhuma; a caixa tem prefixo PRÓPRIO
+ * (outra WABA, outra convenção de nome: o curto da unidade não vale nela); o valor é inválido; ou OUTRA unidade usa o mesmo curto (não dá para saber de quem é o modelo).
+ */
+export function prefixoCurtoDaCaixa(caixa: number): string | undefined {
+  const slug = donoDaCaixa[caixa];
+  if (!slug || proprioDaCaixa[caixa]?.prefixo) return undefined;
+  return prefixoCurtoDaUnidade(slug);
+}
+
+export function prefixoCurtoDaUnidade(slug: string): string | undefined {
+  const curto = configs.get(slug)?.dadosModelos?.prefixoMetaCurto;
+  if (typeof curto !== 'string' || !FORMATO_DO_PREFIXO.test(curto)) return undefined;
+  for (const [outro, c] of configs) if (outro !== slug && (c.dadosModelos?.prefixoMetaCurto === curto || c.prefixoModelos === curto)) return undefined;
+  return curto;
+}
+
+/** Os 6 caracteres que a Kapso põe no fim do nome de um modelo criado por ela. */
+const SUFIXO_DA_KAPSO = /^[a-z0-9]{6}$/;
+
+/**
+ * O nome REAL do modelo na Meta, dentre os aprovados da caixa. Ordem: (1) o nome da régua com o prefixo da unidade (`imperatriz_consulta_lembrete_vespera`, o de sempre);
+ * (2) só se a unidade tem `prefixoCurto`: `<curto><chave>` (`imp_espera_caro`) e `<curto><chave>_<6 letras/dígitos>` (`imp_consulta_lembrete_vespera_5avbzs`). A cauda tem de ter
+ * EXATAMENTE 6 caracteres sem «_», então `consulta_falta` nunca pega `imp_consulta_falta_48h_aq2cmt`. Mais de uma versão aprovada da mesma chave: a que pede
+ * `variaveis` variáveis, depois a primeira em ordem alfabética (decisão estável entre ciclos). Nenhuma achada: devolve (1), que é o que a mensagem «não aprovado» cita. Puro.
+ */
+export function nomeDoModeloAprovado(nomeBase: string, prefixoDaUnidade: string | undefined | null, prefixoCurto: string | undefined | null, aprovados: ReadonlyMap<string, number | null>, variaveis?: number): string {
+  const exato = nomeDoModeloNaMeta(nomeBase, prefixoDaUnidade);
+  if (aprovados.has(exato) || !prefixoCurto || !FORMATO_DO_PREFIXO.test(prefixoCurto) || !nomeBase.startsWith(PREFIXO_BASE_DOS_MODELOS)) return exato;
+  const alvo = prefixoCurto + nomeBase.slice(PREFIXO_BASE_DOS_MODELOS.length);
+  if (aprovados.has(alvo)) return alvo;
+  const candidatos = [...aprovados.keys()].filter((n) => n.startsWith(`${alvo}_`) && SUFIXO_DA_KAPSO.test(n.slice(alvo.length + 1))).sort();
+  if (!candidatos.length) return exato;
+  return candidatos.find((n) => variaveis !== undefined && aprovados.get(n) === variaveis) ?? candidatos[0]!;
+}
+
 // ── do banco para a configuração (puro) ──────────────────────────────────────────────────────────
 
 export type LinhaDoBanco = {
@@ -603,6 +657,8 @@ export type LinhaDoBanco = {
   subdominio?: string | null;
   /** coluna nova (etapas por conta): ver `chatwoot-etapas.ts` */
   etapas?: unknown;
+  /** coluna nova (janela da régua por unidade): ver `chatwoot-regua-janela.ts`; linha lida antes dela existir vem sem o campo */
+  reguaJanela?: unknown;
   prefixoModelos: string;
   usuarioCelularId: number | null;
   gerenteId: number | null;
@@ -618,7 +674,10 @@ export type LinhaDoBanco = {
 
 export function configDaLinha(l: LinhaDoBanco): ConfigChatwootUnidade {
   const d = (l.dadosModelos && typeof l.dadosModelos === 'object' ? l.dadosModelos : {}) as Partial<DadosDosModelos>;
+  // janela de follow-up: só entra se for VÁLIDA (a inválida some e a unidade segue com a de sempre, nunca uma janela absurda); sem ela o objeto é IDÊNTICO ao de antes
+  const janela = lerJanelaConfigurada(l.reguaJanela);
   return {
+    ...(janela ? { reguaJanela: janela } : {}),
     slug: l.unit.slug,
     contaId: l.contaId ?? null,
     subdominio: l.subdominio ?? null,
@@ -637,6 +696,8 @@ export function configDaLinha(l: LinhaDoBanco): ConfigChatwootUnidade {
       ...(d.telefone ? { telefone: String(d.telefone) } : {}),
       ...(d.valorConsulta ? { valorConsulta: String(d.valorConsulta) } : {}),
       ...(d.valorComSinal ? { valorComSinal: String(d.valorComSinal) } : {}),
+      // o prefixo curto da Kapso só entra no formato certo; fora dele a chave some (a unidade segue com o nome exato, como sempre)
+      ...(typeof d.prefixoMetaCurto === 'string' && FORMATO_DO_PREFIXO.test(d.prefixoMetaCurto) ? { prefixoMetaCurto: d.prefixoMetaCurto } : {}),
       // só o booleano `true` de verdade liga a demonstração (ver DadosDosModelos.demo)
       ...(d.demo === true ? { demo: true as const } : {}),
       ...(d.demo === true && typeof d.demoProfissional === 'string' && d.demoProfissional.trim() ? { demoProfissional: d.demoProfissional.trim().slice(0, 80) } : {}),

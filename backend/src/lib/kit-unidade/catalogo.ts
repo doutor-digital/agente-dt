@@ -28,6 +28,7 @@ export const ETIQUETAS_DO_CODIGO: readonly string[] = [
   'urgente',
   'conferir-pagamento',
   'curriculo',
+  'nao-lead', // contato que NÃO é lead (clínica, fornecedor, spam): sai da contagem do funil, da Meta, da espera e da régua (nao-lead.ts)
   'reclamacao',
   // etiquetas de FLUXO que a régua e a SDR automática leem (chatwoot-regua: ETIQUETAS_OBSERVADAS; chatwoot-gestor: frio/morno)
   'boas-vindas',

@@ -15,6 +15,7 @@ import { zodToJsonSchema } from 'zod-to-json-schema';
 import { TraceRecorder } from './trace-recorder.js';
 import { getActiveConfig } from './config.js';
 import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaConsulta, sinalDaUnidade } from './prompt-composer.js';
+import { sistemaDoAtendimentoAnthropic } from '../lib/system-com-cache.js';
 import { analiseSecaDoExplicarConsulta, explicarConsultaLigado, explicarConsultaSeco, promptTemExplicarConsulta } from './explicar-consulta.js';
 import { createKommoClient } from '../services/kommo.service.js';
 import { listEnabledLeadFieldRules } from '../services/lead-field-rules.service.js';
@@ -101,17 +102,13 @@ import { falaDoPacienteNoTurno, instrucaoSemObjecao, objecaoInventada, semASonda
 import { aplicarConfirmacaoNaSaida, marcarConfirmacaoAplicada, mensagemPadronizadaDoTurno, modeloDaConfirmacao } from './confirmacao-padrao.js';
 import { adiouConfirmacao, confirmacaoAdiadaEstado, travarAgendamentoAdiado, type TurnoDaConfirmacao } from './confirmacao-adiada.js';
 
-const FALLBACK_LOOP_GUARDRAIL =
-  'Deixa eu confirmar essa informação com a equipe pra não te passar nada errado 🙏 ' +
-  'Já te retorno por aqui, tá bem?';
-
 function normalizarResposta(s: string): string {
   return s.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 import { podarHistorico } from './history-window.js';
 import { caracteresDoSistema, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
 import { mensagensParaPlanoB, semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
-import { MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
+import { MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, avisarSeAFrenteFoiBloqueada, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
 import { alvoDoReescritor, podeRefazerNoPrincipal, type PlanoBEmUso } from './pos-processamento-plano-b.js';
 import { sanearHistorico, TEXTO_FERRAMENTA_INTERROMPIDA } from './historico-orfao.js';
 import { toolsParaOpenAI } from './tools-openai.js';
@@ -161,6 +158,8 @@ import { analisarConversa, referenciasNoTexto, semAReferencia, type LeituraGuard
 import { carregarLeituras } from '../lib/comprovante-lido.js';
 import { prisma } from '../lib/prisma.js';
 import { criarGanchosDaTaxa, tarefaDoComprovanteQueFicou } from './comprovante-da-taxa.js';
+import { UNIDADES_COM_REGRA_DE_PRECO_PROPRIA } from '../lib/automacoes.js';
+import { SPINE_STATUS } from '../services/spine.service.js';
 import { dadosDaTaxa, insistenciaJaTratada, pacienteJaMandouComprovante, promptDizEmTratamento, respostaAnteriorDaIA } from './taxa-de-reserva.js';
 import { aplicarTaxaDeReservaNaSaida, decidirATaxa } from './taxa-de-reserva-saida.js';
 import { pagouOAntecipado } from '../lib/follow-up-worker.js';
@@ -193,6 +192,8 @@ import { automacaoLigada } from '../lib/automacoes-estado.js';
 import { registrarFalhaDaIa, registrarPausaPropria } from '../lib/pausa-propria.js';
 import { handoffCaladoNaUnidade } from '../lib/pausa-equipe.js';
 import { aplicarMigrationsDoCheckpointer } from './checkpointer-setup.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
+import { chaveParaATrava, jeitoDaConversa, situacaoDaTaxa, taxaDoTurnoDaAnalise } from './conversa-direta.js';
 
 let checkpointerInstance: PostgresSaver | null = null;
 
@@ -699,7 +700,7 @@ export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder
       ? (baseModel as unknown as { bindTools: (t: unknown[], kw?: object) => unknown }).bindTools(tools, convoCache)
       : baseModel
   ) as Parameters<typeof invokeChatModel>[0]['model'];
-  const { cacheable, dynamic } = await composeSystemPromptPartsForUnit({
+  const { cacheable, dynamic, corteDaUnidade } = await composeSystemPromptPartsForUnit({
     unit,
     agentConfigPrompt: config.systemPrompt,
     userMessage: undefined,
@@ -707,12 +708,8 @@ export async function montarPrefixoAnthropic(unit: Unit, recorder: TraceRecorder
     leadId: undefined,
     modelosPorFerramenta: tools.some((t) => t.name === NOME_DA_FERRAMENTA_MODELOS),
   });
-  const systemMessage = new SystemMessage({
-    content: [
-      { type: 'text', text: cacheable, cache_control: { type: 'ephemeral', ttl: '1h' } },
-      ...(dynamic ? [{ type: 'text', text: dynamic }] : []),
-    ],
-  } as never);
+  // A MESMA montagem do atendimento (2 marcas de 1 h: base + bloco por unidade): senão o aquecedor aquece um prefixo que o turno não lê.
+  const systemMessage = sistemaDoAtendimentoAnthropic({ cacheable, corteDaUnidade, dinamico: dynamic });
   // Chave `ia-barata-na-frente` (piloto): o prefixo da frente (Haiku) também, montado pelo MESMO código do atendimento e com `max_tokens: 0`.
   // Sem a chave: `null` e nada muda.
   // Só a frente HAIKU é aquecida: Luna e DeepSeek (teste de 2 semanas) fazem o cache sozinhas, sem pré-aquecimento.
@@ -741,6 +738,8 @@ export async function buildAgentGraph(
   const sim = opcoes.simulacao;
   if (sim && !emSimulacao()) throw new Error('buildAgentGraph com simulação só roda dentro de rodarNaSimulacao');
   const config = await getActiveConfig(unit.id);
+  // O que o paciente lê quando o guardrail repetiria a mesma resposta (laço): a frase da unidade (a regra do «não prometer retorno» só vale nas 9 da Suzanne e gêmeas).
+  const FALLBACK_LOOP_GUARDRAIL = fraseDaUnidade(unit.slug, 'fallback-loop');
 
   const toolConfigByName = new Map(config.tools.map((t) => [t.name, t]));
   const descriptionOverrides: Record<string, string> = {};
@@ -857,6 +856,7 @@ export async function buildAgentGraph(
   const limparRaciocinio = limparRaciocinioParaAUnidade(unit.slug, useAnthropic, modelName);
   // a frente só liga se o modelo da unidade não pensa (os blocos dele não poderiam sair)
   const frenteLigada = frenteLigadaNaUnidade(unit.slug, useAnthropic, modelName);
+  avisarSeAFrenteFoiBloqueada(unit.slug, useAnthropic, modelName, 'kommo');
   // Uma função só pra montar o modelo: a chave reserva (chave-reserva.ts) precisa do MESMO modelo,
   // com os mesmos parâmetros e ferramentas — só a chave muda.
   const montarModelo = (u: Unit) => {
@@ -1058,6 +1058,36 @@ export async function buildAgentGraph(
     // Os fatos do cartão, deixados pelo prompt pela mesma razão: a trava de pergunta repetida (pergunta-respondida.ts) lê o mesmo cartão.
     const fatosDoTurno: { valor?: Record<string, unknown> | null } = {};
 
+    // Unidade com taxa de reserva: o comprovante DESTA negociação, conferido com o histórico inteiro (a ordem das mensagens e as
+    // respostas das ferramentas dizem se ele é de antes de uma consulta anterior). Recalculado a cada volta. Os CAMPOS do comprovante
+    // vêm do banco (leitura guardada pelo servidor, presa a este cartão): o texto da conversa só diz onde cada leitura apareceu.
+    if (unit.spineBookingRequiresPayment) {
+      const mensagensDaConversa = nonSystemMessages.map((m) => ({
+        tipo: m.getType(),
+        texto: m.getType() === 'human' ? (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)) : aiTextFromContent(m.content),
+      }));
+      const citadas = referenciasNoTexto(mensagensDaConversa.filter((m) => m.tipo === 'human').map((m) => m.texto).join('\n'));
+      // o que o banco não devolveu (inventado, de outro cartão, banco fora) também não é procurado de novo a cada volta do agente
+      const faltam = citadas.filter((id) => !leiturasJaProcuradas.has(id));
+      if (faltam.length > 0) {
+        try {
+          for (const [id, l] of await carregarLeituras(prisma, unit.id, leadIdDaConversa ?? Number(state.leadId), faltam)) leiturasDoTurno.set(id, l);
+          for (const id of faltam) leiturasJaProcuradas.add(id);
+        } catch (err) {
+          // não consegui perguntar ao banco: nenhum comprovante vale NESTA volta, e a próxima pergunta de novo
+          logger.warn({ err: String(err), unit: unit.slug }, 'comprovante: não consegui ler as leituras guardadas — nenhum comprovante vale nesta volta');
+        }
+      }
+      comprovante.analise = analisarConversa(
+        mensagensDaConversa,
+        { taxa: taxaDaUnidade, pixKey: unit.pixKey ?? null, pixHolder: unit.pixHolder ?? null, agora: Date.now() },
+        leiturasDoTurno,
+      );
+    }
+    // O que o CÓDIGO sabe da taxa e o prompt não lê no histórico (só Boa Vista): a análise do comprovante achou comprovante lido de OUTRA negociação e nenhum aceito desta (sinal já pago antes: a equipe confere),
+    // e se faltou à consulta passada; «o comprovante aceito DESTA negociação vence uma falta antiga»
+    const taxaParaOPrompt = UNIDADES_COM_REGRA_DE_PRECO_PROPRIA.includes(unit.slug) ? taxaDoTurnoDaAnalise(comprovante.analise, !!paraEtapa.atual?.faltou, paraEtapa.atual?.etapa) : undefined;
+
     let systemMessage: SystemMessage;
     // Áudio nunca muda o idioma (Taubaté, 04/12): quando o turno traz fala transcrita, o aviso vai no bloco DINÂMICO (o prefixo cacheável não muda).
     const avisoDeIdioma = avisoDeIdiomaDoTurno(state.traceId || recorder.traceId, unit.personaLanguage);
@@ -1065,13 +1095,14 @@ export async function buildAgentGraph(
     // nome que esteja aqui ou no que as ferramentas devolveram agora.
     let promptDoTurno = '';
     if (useAnthropic) {
-      const { cacheable, dynamic } = await composeSystemPromptPartsForUnit({
+      const { cacheable, dynamic, corteDaUnidade } = await composeSystemPromptPartsForUnit({
         unit,
         agentConfigPrompt: config.systemPrompt,
         userMessage,
         isFirstTurn,
         leadId: state.leadId,
         historico: falas,
+        ...(taxaParaOPrompt ? { taxaDoTurno: taxaParaOPrompt } : {}),
         ofertaSaida: ofertaDoTurno,
         fatosSaida: fatosDoTurno,
         agora: agoraDoTurno,
@@ -1079,12 +1110,8 @@ export async function buildAgentGraph(
         modelosPorFerramenta,
       });
       promptDoTurno = `${cacheable}\n${dynamic ?? ''}`;
-      systemMessage = new SystemMessage({
-        content: [
-          { type: 'text', text: cacheable, cache_control: { type: 'ephemeral', ttl: '1h' } },
-          ...(dynamic || avisoDeIdioma ? [{ type: 'text', text: [dynamic, avisoDeIdioma].filter(Boolean).join('\n\n') }] : []),
-        ],
-      } as never);
+      // 2 marcas de 1 h (base + bloco por unidade com a data): a virada do dia regrava só o 2º (ver `blocosDoSistemaAnthropic`).
+      systemMessage = sistemaDoAtendimentoAnthropic({ cacheable, corteDaUnidade, dinamico: [dynamic, avisoDeIdioma].filter(Boolean).join('\n\n') });
     } else {
       const dynamicPrompt = await composeSystemPromptForUnit({
         unit,
@@ -1093,6 +1120,7 @@ export async function buildAgentGraph(
         isFirstTurn,
         leadId: state.leadId,
         historico: falas,
+        ...(taxaParaOPrompt ? { taxaDoTurno: taxaParaOPrompt } : {}),
         ofertaSaida: ofertaDoTurno,
         fatosSaida: fatosDoTurno,
         agora: agoraDoTurno,
@@ -1160,32 +1188,7 @@ export async function buildAgentGraph(
         promptTemConsulta(promptDoTurno),
       ),
     );
-    // Unidade com taxa de reserva: o comprovante DESTA negociação, conferido com o histórico inteiro (a ordem das mensagens e as
-    // respostas das ferramentas dizem se ele é de antes de uma consulta anterior). Recalculado a cada volta. Os CAMPOS do comprovante
-    // vêm do banco (leitura guardada pelo servidor, presa a este cartão): o texto da conversa só diz onde cada leitura apareceu.
-    if (unit.spineBookingRequiresPayment) {
-      const mensagensDaConversa = nonSystemMessages.map((m) => ({
-        tipo: m.getType(),
-        texto: m.getType() === 'human' ? (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)) : aiTextFromContent(m.content),
-      }));
-      const citadas = referenciasNoTexto(mensagensDaConversa.filter((m) => m.tipo === 'human').map((m) => m.texto).join('\n'));
-      // o que o banco não devolveu (inventado, de outro cartão, banco fora) também não é procurado de novo a cada volta do agente
-      const faltam = citadas.filter((id) => !leiturasJaProcuradas.has(id));
-      if (faltam.length > 0) {
-        try {
-          for (const [id, l] of await carregarLeituras(prisma, unit.id, leadIdDaConversa ?? Number(state.leadId), faltam)) leiturasDoTurno.set(id, l);
-          for (const id of faltam) leiturasJaProcuradas.add(id);
-        } catch (err) {
-          // não consegui perguntar ao banco: nenhum comprovante vale NESTA volta, e a próxima pergunta de novo
-          logger.warn({ err: String(err), unit: unit.slug }, 'comprovante: não consegui ler as leituras guardadas — nenhum comprovante vale nesta volta');
-        }
-      }
-      comprovante.analise = analisarConversa(
-        mensagensDaConversa,
-        { taxa: taxaDaUnidade, pixKey: unit.pixKey ?? null, pixHolder: unit.pixHolder ?? null, agora: Date.now() },
-        leiturasDoTurno,
-      );
-    }
+    // (a análise do comprovante da taxa roda mais acima, ANTES de montar o prompt: o prompt precisa saber se o código ACEITOU o comprovante)
     // Chamada de ferramenta sem resultado (turno cortado no meio) deixaria o lead preso pra sempre no 400 do modelo:
     // o histórico vive no checkpoint. Sanea-se o histórico INTEIRO antes da janela (a poda não pode separar a chamada
     // do resultado e fazer o saneamento inventar "interrompida" para uma ação que deu certo) e só o que VAI ao modelo
@@ -1217,9 +1220,12 @@ export async function buildAgentGraph(
     if (etapaLigada && paraEtapa.atual) {
       const fatosAgora = fatosDoTurnoAtual(state.fatosDoTurno, state.traceId || recorder.traceId);
       const consultouNesteTurno = (fatosAgora?.horariosOferecidos?.length ?? 0) > 0;
-      const etapaDoTurno: ResultadoDaEtapa = consultouNesteTurno
+      const etapaDoTurnoBase: ResultadoDaEtapa = consultouNesteTurno
         ? { ...paraEtapa.atual, consultaVelha: false, consultouAgenda: true, idadeDaConsultaHoras: 0, horariosVencidos: [] }
         : paraEtapa.atual;
+      // taxa obrigatória (Boa Vista): a chave Pix já foi enviada? (só muda o texto de «confirmar» com a chave do valor ligada)
+      const situacaoDaTaxaDoTurno = unit.spineBookingRequiresPayment ? situacaoDaTaxa(falas, unit.pixKey, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno), taxaParaOPrompt) : null;
+      const etapaDoTurno: ResultadoDaEtapa = situacaoDaTaxaDoTurno ? { ...etapaDoTurnoBase, ...situacaoDaTaxaDoTurno } : etapaDoTurnoBase;
       // o que o CÓDIGO decidiu sobre o comprovante (só ele sabe se «não peça de novo» vale)
       const a = comprovante.analise;
       const situacaoDoComprovante: SituacaoDoComprovante = a?.aceito
@@ -1229,7 +1235,7 @@ export async function buildAgentGraph(
           : unit.spineBookingRequiresPayment
             ? { situacao: 'desconhecida' }
             : { situacao: 'sem_analise' };
-      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit));
+      textoDaEtapa = textoDaEtapaNoPrompt(etapaDoTurno, String(leadIdDaConversa ?? state.leadId), situacaoDoComprovante, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit), unit.slug, jeitoDaConversa(unit));
       // as listas que o paciente viu e ainda valem: a do estado (já somada por turno) e o que as consultas DESTE turno devolveram
       const listasVistas = [...new Set([...(state.consultaDeHorarios?.horarios ?? []), ...(fatosAgora?.horariosOferecidos ?? [])])];
       // quem já está marcado, é paciente ou já passou tem as próprias travas: a conferência do horário é de quem está negociando
@@ -1801,6 +1807,8 @@ export async function buildAgentGraph(
       const taxaDoTurno = dadosDaTaxaDaUnidade
         ? {
             respostaAnterior: respostaAnteriorDaIA(nonSystemMessages.map((m) => ({ tipo: m.getType(), texto: aiTextFromContent(m.content) }))),
+            // SÓ Boa Vista (Caxias e as outras ficam com a conta antiga): a fonte única OU a última resposta (ver `chaveParaATrava`)
+            ...chaveParaATrava(unit.slug, falas, dadosDaTaxaDaUnidade.chave, agoraLocalISO(fusoDaUnidade(unit), agoraDoTurno), respostaAnteriorDaIA(nonSystemMessages.map((m) => ({ tipo: m.getType(), texto: aiTextFromContent(m.content) })))),
             // comprovante lido em QUALQUER data: quem já pagou não paga de novo porque a equipe demorou mais de 24 h para criar a consulta
             jaMandouComprovante: pacienteJaMandouComprovante(
               nonSystemMessages.filter((m) => m.getType() === 'human').map((m) => aiTextFromContent(m.content)),
@@ -1811,6 +1819,7 @@ export async function buildAgentGraph(
       const contextoDaTaxa = () => ({
         falasDoPaciente: mensagensDoPaciente,
         respostaAnterior: taxaDoTurno?.respostaAnterior ?? '',
+        ...(taxaDoTurno && 'chaveJaEnviada' in taxaDoTurno ? { chaveJaEnviada: taxaDoTurno.chaveJaEnviada } : {}),
         consultaDePe: promptTemConsulta(promptDoTurno) || marcouAgora,
         emTratamento: promptDizEmTratamento(promptDoTurno),
         comprovanteLido: comprovante.pendente,
@@ -2145,7 +2154,7 @@ export async function buildAgentGraph(
             valorObrigatorio = true;
             valorMotivo = motivo;
             valorTextoOriginal = textoFinal;
-            const instrucao = instrucaoRefazerComOValor({ motivo, frase: fraseDoValorDaConsulta(unit) });
+            const instrucao = instrucaoRefazerComOValor({ motivo, frase: fraseDoValorDaConsulta(unit), taxaObrigatoria: !!unit.spineBookingRequiresPayment });
             const r = await refazerComInstrucao(instrucao);
             const chamadas = r.msg?.tool_calls ?? [];
             if (r.msg && chamadas.length > 0) {
@@ -2809,7 +2818,7 @@ export async function buildAgentGraph(
               etapaDoCartao: cartao.nome ?? null,
             }
           : null,
-        consultaMarcada: consulta ? { quando: consulta.quando, estado: consulta.estado } : null,
+        consultaMarcada: consulta ? { quando: consulta.quando, estado: consulta.estado, ...(consulta.idStatus === SPINE_STATUS.NAO_COMPARECEU ? { faltou: true } : {}) } : null,
       });
       paraEtapa.atual = r;
       await recorder.step({

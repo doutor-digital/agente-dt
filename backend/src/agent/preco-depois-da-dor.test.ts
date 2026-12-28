@@ -3,7 +3,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anteporOValor, avaliarValorDaConsulta, deveGarantirDepoisDoGuardrail, dorNoCartao, guardrailVenceOValor, relatouSintoma, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valorDoPlanoDaUnidade, valoresCitados, valoresComOPlano } from './preco-depois-da-dor.js';
+import { PORQUE_DO_VALOR, anteporOValor, avaliarValorDaConsulta, deveGarantirDepoisDoGuardrail, dorNoCartao, guardrailVenceOValor, relatouSintoma, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, UNIDADES_DA_REGRA_DE_PRECO, valorDoPlanoDaUnidade, valoresCitados, valoresComOPlano } from './preco-depois-da-dor.js';
 import { FALLBACK_PRECO } from './guardrail.js';
 import { valoresDaConsulta } from './prompt-composer.js';
 import type { Fala } from './repeticao.js';
@@ -335,10 +335,11 @@ test('«eu já perguntei o valor» (cobra a resposta, sem repetir a palavra) ain
   assert.equal(v.motivo, 'perguntou_de_novo');
 });
 
-test('valoresDaConsulta: só soma o total (R$ 600) quando a unidade tem taxa de reserva; senão são o do dia e o antecipado', () => {
+test('valoresDaConsulta: com taxa de reserva só vale o TOTAL (R$ 600), não as partes; senão são o do dia e o antecipado', () => {
   const unit = (over: Record<string, unknown>) => ({ sourceProdutos: 'Consulta: R$ 350 no dia, ou R$ 250 com pagamento antecipado.', systemPrompt: '', ...over }) as unknown as Unit;
   assert.deepEqual(valoresDaConsulta(unit({})), [350, 250]);
-  assert.deepEqual(valoresDaConsulta(unit({ spineBookingRequiresPayment: true })), [350, 250, 600]);
+  // as partes (a taxa antecipada e o resto do dia) sozinhas NÃO são «o valor da consulta»: «R$ 250 para garantir o horário» deixava a trava calada com o paciente sem saber o total
+  assert.deepEqual(valoresDaConsulta(unit({ spineBookingRequiresPayment: true })), [600]);
   assert.deepEqual(valoresDaConsulta(unit({ sourceProdutos: 'Consulta de avaliação. Valor sob consulta.' })), [], 'sem os dois valores nas fontes: vazio (qualquer R$ vale)');
   assert.deepEqual(valoresDaConsulta(unit({}), 'Consulta por R$ 200 até 21/12'), [350, 250, 200], 'o valor da oferta vigente também vale');
 });
@@ -500,4 +501,25 @@ test('fiação: graph.ts e chatwoot-sofia.ts usam deveGarantirDepoisDoGuardrail;
   assert.match(graph, /\[instrucoesDoFim, valorInstrucaoPendente\]/);
   assert.doesNotMatch(graph, /paraValidar\.instrucaoPendente = instrucao;/);
   assert.match(graph, /leadId: Number\(leadIdDaConversa \?\? state\.leadId\)/);
+});
+
+// ── Recife, 22/12: a instrução não ensina o modelo a comentar a repetição ──────────────────────
+
+test('a instrução de refazer não diz «2ª vez» nem «segunda vez» e PROÍBE comentar a repetição (acerto do #870)', () => {
+  for (const motivo of ['contou-a-dor', 'perguntou_de_novo', 'pediu_so_o_valor'] as const) {
+    const i = instrucaoRefazerComOValor({ motivo, frase: null, resposta: 'Me conta antes, há quanto tempo?' });
+    // a única menção permitida é a da proibição («é a segunda vez» entre aspas, como exemplo do que NÃO dizer)
+    const [antes, proibicao] = i.split('NÃO comente que o paciente já perguntou');
+    assert.ok(proibicao !== undefined, `${motivo}: falta a proibição de comentar a repetição`);
+    assert.doesNotMatch(antes, /2ª vez|2a vez|segunda vez|pela segunda|já perguntou/i, motivo);
+    assert.match(proibicao, /«como eu disse»/);
+    assert.match(proibicao, /«vou direto ao ponto»/);
+    assert.match(proibicao, /«é a segunda vez»/);
+  }
+});
+
+test('o motivo que vai ao modelo é neutro: nenhum fala em «2ª vez»; o rastro (só da equipe) pode dizer que perguntou de novo', () => {
+  for (const texto of Object.values(PORQUE_DO_VALOR)) assert.doesNotMatch(texto, /2ª|segunda|de novo|já perguntou/i, texto);
+  assert.match(tituloDoPasso({ motivo: 'perguntou_de_novo', resultado: 'refeita' }), /perguntou o valor de novo/);
+  assert.doesNotMatch(tituloDoPasso({ motivo: 'perguntou_de_novo', resultado: 'refeita' }), /2ª vez/);
 });

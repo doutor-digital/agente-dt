@@ -5,6 +5,7 @@
  * cancelamento. Cadastrar cliente e criar cobrança estão em `asaas-escrita.ts`.
  */
 import { ErroDeEntrada } from '../franquia-mcp/travas.js';
+import { idCobrancaValido } from './asaas-ids.js';
 import { mascararDigitosSeguidos } from '../lib/pii.js';
 import { STATUS as STATUS_PT, type ContaAsaas } from './asaas.js';
 import {
@@ -33,7 +34,7 @@ interface Pagamento {
 
 function idDaCobranca(v: unknown): string {
   const id = String(v ?? '').trim();
-  if (!/^pay_[A-Za-z0-9]{6,40}$/.test(id)) throw new ErroDeEntrada('cobrancaId inválido (esperado algo como pay_080225913252; veja o id em asaas_cobrancas)');
+  if (!idCobrancaValido(id)) throw new ErroDeEntrada('cobrancaId inválido (esperado algo como pay_080225913252; veja o id em asaas_cobrancas)');
   return id;
 }
 

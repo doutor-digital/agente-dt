@@ -25,6 +25,8 @@
  * que cancelou, porque não cancelou.
  */
 
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
+
 /**
  * O primeiro passo deu certo?
  *
@@ -177,10 +179,8 @@ export function escolherAlvo<T extends { idSchedule: number | null }>(
   return { tipo: 'achei', consulta: comId[0] };
 }
 
-const NAO_SEI_AINDA =
-  'NÃO cite dia nem hora. Diga que vai confirmar o agendamento com a equipe e retornar em instantes.';
-
-export function recadoSemAlvo(alvo: SemAlvo): string {
+export function recadoSemAlvo(alvo: SemAlvo, slug?: string | null): string {
+  const NAO_SEI_AINDA = fraseDaUnidade(slug, 'agendamento-nao-confirmado');
   switch (alvo.tipo) {
     case 'nenhuma':
       return (

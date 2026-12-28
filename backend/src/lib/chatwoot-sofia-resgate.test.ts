@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
-import { ETAPA_RESGATE, falouDeLuto, gravarEtapaDoResgate, MARCA_DO_RESGATE, preambuloDoChatwoot, recusouDeVez, resgateDaConversa, rodarSofiaDoChatwoot as rodarSofiaReal, type ConversaLida, type PortaDoChatwoot } from './chatwoot-sofia.js';
+import { ETAPA_RESGATE, falouDeLuto, gravarEtapaDoResgate, pediuParaParar, MARCA_DO_RESGATE, preambuloDoChatwoot, recusouDeVez, resgateDaConversa, rodarSofiaDoChatwoot as rodarSofiaReal, type ConversaLida, type PortaDoChatwoot } from './chatwoot-sofia.js';
 
 /** a chave `chatwoot-sofia-resgate` LIGADA (os testes de «só no papel» e «desligada» passam a sua) */
 const rodarSofiaDoChatwoot = (p: Parameters<typeof rodarSofiaReal>[0], d: Parameters<typeof rodarSofiaReal>[1]) => rodarSofiaReal(p, { resgate: 'ligado', ...d });
@@ -321,6 +321,11 @@ test('«pare de me mandar» volta a «Perdido» COM a etiqueta sem-follow-up ANT
   ordem.length = 0;
   await gravarEtapaDoResgate(c, 5, 'Resgate');
   assert.deepEqual(ordem, [`atributos:${JSON.stringify({ etapa: 'Resgate', [MARCA_DO_RESGATE]: 'sim' })}`]);
+  ordem.length = 0;
+  await gravarEtapaDoResgate(c, 5, 'Perdido', { semFollowUp: true, pediuParaParar: true });
+  assert.deepEqual(ordem.slice(0, 2), ['etiqueta:nao-perturbar', 'etiqueta:sem-follow-up']);
+  assert.ok(pediuParaParar([{ role: 'user', content: 'pare de me mandar mensagem' }] as never));
+  assert.equal(pediuParaParar([{ role: 'user', content: 'não tenho interesse' }] as never), false);
 });
 
 test('a CHAVE da unidade: desligada = a Sofia de sempre; «só no papel» (o padrão) = nem prompt novo nem etapa mexida (só anota); ligada = o resgate', async () => {

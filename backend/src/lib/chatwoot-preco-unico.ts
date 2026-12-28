@@ -21,11 +21,14 @@ import { sinalDeclaradoNaFicha } from '../agent/guardrail.js';
 import { convenioDaUnidade } from '../agent/preco-convenio.js';
 import { unidadeSemAntecipado, valorDaConsultaNoDia } from '../agent/pagamento-da-unidade.js';
 import { posicoesDeValorDoPaciente, posicoesDeValorNegado } from '../agent/valor-do-paciente.js';
+import { fraseDaUnidade } from '../agent/sem-promessa-de-retorno.js';
 
 export const ID_PRECO_UNICO = 'chatwoot-preco-unico';
 
 /** O que o paciente lê quando a mensagem é segurada: nada de número, só a promessa de conferir. */
-export const AVISO_DE_PRECO_SEGURADO = 'Sobre o valor, deixa eu confirmar direito com a nossa equipe pra não te passar informação errada 🙏 Já te falo por aqui, tá bem?';
+export const AVISO_DE_PRECO_SEGURADO = fraseDaUnidade(null, 'aviso-de-preco-segurado');
+/** Idem, por unidade: dentro da regra do «não prometer retorno» a frase é a nova. */
+export const avisoDePrecoSegurado = (slug: string | null | undefined): string => fraseDaUnidade(slug, 'aviso-de-preco-segurado');
 
 const VALOR = /R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?/gi;
 /** só vale como preço de consulta/valor de pagamento a partir daqui (o guardrail usa o mesmo corte) */

@@ -24,6 +24,7 @@ import { unidadeSemAntecipado } from './pagamento-da-unidade.js';
 import { OFERTA_DO_SINAL_FEITA, pixDepoisDeMarcar } from './pix-depois-de-marcar.js';
 import { configDaUnidade, ehUnidadeDemo } from '../lib/chatwoot-unidades.js';
 import { pixDeMentira } from '../lib/pix-demo.js';
+import { fraseDaUnidade } from './sem-promessa-de-retorno.js';
 
 interface ContextoDoSinal {
   unit: Unit;
@@ -75,7 +76,7 @@ export function motivoDaTarefaDoSinal(motivo: MotivoDaFalha): 'sinal_incerto' | 
 }
 
 /** O que a ferramenta devolve à Sofia para cada desfecho. Puro: o teste confere as frases. */
-export function textoDoSinal(r: ResultadoDoSinal, s: SinalDaUnidade, tarefaAberta: boolean): string {
+export function textoDoSinal(r: ResultadoDoSinal, s: SinalDaUnidade, tarefaAberta: boolean, slug?: string | null): string {
   const sinal = `R$ ${fmtBRL(s.sinal)}`;
   const resto = `R$ ${fmtBRL(s.restoNoDia)}`;
   if (r.tipo === 'ja-pago') {
@@ -120,14 +121,14 @@ export function textoDoSinal(r: ResultadoDoSinal, s: SinalDaUnidade, tarefaAbert
   if (r.motivo === 'incerto') {
     return (
       'NÃO consegui gerar o pagamento do sinal agora. NÃO invente link nem chave Pix e NÃO conte ao paciente o motivo. ' +
-      (tarefaAberta ? 'Diga em UMA frase que a equipe confirma o pagamento do sinal por aqui em instantes (sem prometer prazo exato).' : 'O aviso à equipe NÃO saiu: NÃO prometa que a equipe envia. Diga em UMA frase que vai verificar e já retorna.')
+      (tarefaAberta ? fraseDaUnidade(slug, 'sinal-equipe-confirma') : fraseDaUnidade(slug, 'sinal-sem-aviso'))
     );
   }
   return (
     `NÃO consegui gerar o Pix do sinal agora. NÃO invente link nem chave Pix e NÃO conte ao paciente o motivo. ` +
     (tarefaAberta
-      ? 'Diga em UMA frase que a equipe envia o Pix do sinal por aqui em instantes (sem prometer prazo exato).'
-      : 'O aviso à equipe NÃO saiu: NÃO prometa que a equipe envia. Diga em UMA frase que vai verificar e já retorna.')
+      ? fraseDaUnidade(slug, 'sinal-equipe-envia')
+      : fraseDaUnidade(slug, 'sinal-sem-aviso'))
   );
 }
 
@@ -229,7 +230,7 @@ export function buildGerarSinalPix({ unit, recorder, kommo, conversaGarantida, a
         if (kommo) await abrirTarefaParaEquipe({ slug: fresca.slug, unitId: fresca.id, leadId, kommo, recorder, motivo: 'sinal_pix_sem_registro' }).catch(() => undefined);
         else if (avisarEquipe) await avisarEquipe('sinal_pix_sem_registro', 'o Pix foi gerado mas não ficou gravado: a baixa automática não o enxerga').catch(() => undefined);
       }
-      return textoDoSinal(r, s, tarefaAberta);
+      return textoDoSinal(r, s, tarefaAberta, fresca.slug);
     },
   });
 }

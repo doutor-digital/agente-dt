@@ -31,6 +31,7 @@ import {
   type PassoDaConversa,
   type SinaisDaConversa,
 } from './qualificacao-por-sinal.js';
+import { anotarNoRastro, avaliarLead, PASSO_SECO_ACEITA, PASSO_SECO_SEGURA, PASSO_SEGUROU, reguaQuenteEstado } from './regua-quente-leitura.js';
 import { sexoPeloNome } from './sexo-pelo-nome.js';
 import { agoraLocalISO, consultaNoPassado } from '../agent/consulta-que-passou.js';
 import { fusoDaUnidade } from './fuso.js';
@@ -285,8 +286,22 @@ export async function preencherDaUnidade(
       };
 
       if (regraQualif) {
-        const c = classificar(sinaisDoAlvo(alvo));
+        let c = classificar(sinaisDoAlvo(alvo));
+        let anotar: string | null = null;
+        // Chave `regua-quente`: consultar horários a Sofia faz por conta própria — sozinho não prova que o paciente quer marcar.
+        const regua = reguaQuenteEstado(unit.slug);
+        if (c.temperatura === 'Quente' && regua !== 'desligado' && valorDe(regraQualif.kommoFieldId) === null) {
+          const v = alvo.temConsultaMarcada ? { quente: true, porque: 'consulta marcada na franquia' } : await avaliarLead(unit, alvo.leadId);
+          if (v && (!v.quente || regua === 'seco')) {
+            const passo = v.quente ? PASSO_SECO_ACEITA : regua === 'seco' ? PASSO_SECO_SEGURA : PASSO_SEGUROU;
+            logger.info({ unit: unit.slug, leadId: alvo.leadId, passo, porque: v.porque }, 'preenche-campos: régua do Quente');
+            anotar = `${passo} (${v.porque})`;
+            if (!v.quente && regua === 'ligado') c = { temperatura: 'Morno', porque: v.porque };
+          }
+        }
         await escrever(regraQualif, c.temperatura, c.porque, 'qualificacao');
+        // só depois de o Kommo aceitar: escrita que falha não repete o passo a cada rodada
+        if (anotar && !simular) await anotarNoRastro(unit, alvo.leadId, anotar);
       }
 
       if (regraSexo) {

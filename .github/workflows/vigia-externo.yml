@@ -12,6 +12,9 @@ name: vigia-externo
 #   HEALTH_URL, HEALTH_IA_TOKEN                          (obrigatórios; o mesmo HEALTH_IA_TOKEN tem de estar no servidor)
 #   KAPSO_API_KEY, KAPSO_PHONE_NUMBER_ID, ALERTA_WHATSAPP_NUMERO, KAPSO_TEMPLATE   (WhatsApp)
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID                 (canal de reserva; basta um dos dois canais para o aviso sair)
+#   KAPSO_NUMEROS_VIGIADOS (E4, opcional): os números do Kapso a vigiar além do que envia o alerta, «id=Rótulo» separados por vírgula
+#   EVOLUTION_URL, EVOLUTION_INSTANCIA_9103, EVOLUTION_TOKEN_9103   (E4, opcional: 9103 «open»; token DA INSTÂNCIA, não a chave global)
+#   variáveis VIGIA_BATIMENTO (gravada pelo PC: ops/vigia-batimento-joao.sh), VIGIA_JANELA (padrão 08-20, horário de Brasília) e VIGIA_DIAS (padrão 1-5: seg–sex)
 on:
   schedule:
     - cron: "*/10 * * * *"
@@ -67,6 +70,17 @@ jobs:
           KAPSO_TEMPLATE: ${{ secrets.KAPSO_TEMPLATE }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # E4 (17/12): extras, cada um desligado enquanto o segredo/variável não existir (ver .github/scripts/vigia-extra.mjs)
+          KAPSO_NUMEROS_VIGIADOS: ${{ secrets.KAPSO_NUMEROS_VIGIADOS }}
+          EVOLUTION_URL: ${{ secrets.EVOLUTION_URL }}
+          EVOLUTION_INSTANCIA_9103: ${{ secrets.EVOLUTION_INSTANCIA_9103 }}
+          EVOLUTION_TOKEN_9103: ${{ secrets.EVOLUTION_TOKEN_9103 }}
+          VIGIA_BATIMENTO: ${{ vars.VIGIA_BATIMENTO }}
+          VIGIA_JANELA: ${{ vars.VIGIA_JANELA }}
+          VIGIA_DIAS: ${{ vars.VIGIA_DIAS }}
+          VIGIA_FERIADOS: ${{ vars.VIGIA_FERIADOS }}
+          # rodada manual: as conferências extras só LEEM e mostram o resultado no log (não avisam, não contam como rodada)
+          EXTRAS_SO_OBSERVAR: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
         run: node .github/scripts/vigia-externo.mjs
 
       - uses: actions/cache/save@v4
