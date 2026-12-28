@@ -2,7 +2,7 @@
  * A régua do «Quente» (`regua-quente.ts`) ligada ao banco e ao Kommo. Chave `regua-quente` por unidade, nasce DESLIGADA; «seco» só anota.
  *
  * São duas portas: a escrita do modelo (`aplicarReguaNaEscrita`, chamada por `gravarCampoDaRegra`) e o fim do turno
- * (`subirQuemProvouDepois`): quem a régua segurou em «Morno» e depois aceitou horário (ou perguntou o valor após a dor) sobe a «Quente» sem depender de o modelo chamar a ferramenta
+ * (`subirQuemProvouDepois`): quem a régua segurou em «Morno» e depois aceitou horário sobe a «Quente» sem depender de o modelo chamar a ferramenta
  * de novo (medido em 14 dias: sem isto, bem menos «Quente» passariam). Sobe UMA vez e nunca desce ninguém.
  */
 import type { LeadFieldRule, Unit } from '@prisma/client';
@@ -21,7 +21,10 @@ import { avaliarQuente, ID_REGUA_QUENTE, type TurnoDaRegua, type VereditoDaRegua
 
 export const PASSO_SEGUROU = 'Régua do Quente: gravado Morno';
 export const PASSO_SUBIU = 'Régua do Quente: subiu para Quente';
+export const PASSO_SECO_SEGURA = 'SECO: a régua do Quente gravaria Morno';
+export const PASSO_SECO_ACEITA = 'SECO: a régua do Quente aceitaria Quente';
 const JANELA_DIAS = 45;
+const inicioDaJanela = () => new Date(Date.now() - JANELA_DIAS * 86_400_000);
 
 export function reguaQuenteEstado(slug: string | null | undefined): Estado {
   return slug ? estadoDaAutomacao(slug, ID_REGUA_QUENTE, process.env.REGUA_QUENTE_SLUGS) : 'desligado';
@@ -64,6 +67,7 @@ export function montarTurnos(linhas: LinhaDeTrace[], tz: string): TurnoDaRegua[]
       falas,
       // `__paused__`, `__out_of_hours__`…: marcador, não é a Sofia falando
       // resposta segurada não chegou ao paciente: não é oferta
+      semSofia: !!decisao?.startsWith('__') && !decisao.startsWith(AGRUPADA),
       resposta: decisao && !decisao.startsWith('__') && !l.steps.some((s) => s.title.startsWith(SEGURADA)) ? decisao : null,
       passos: l.steps.map((s) => {
         const v = carga(s.payload).value;
@@ -82,7 +86,7 @@ export function montarTurnos(linhas: LinhaDeTrace[], tz: string): TurnoDaRegua[]
 
 async function carregarTurnos(unit: Unit, leadId: number): Promise<TurnoDaRegua[]> {
   const linhas = await prisma.executionTrace.findMany({
-    where: { unitId: unit.id, leadId: String(leadId), createdAt: { gte: new Date(Date.now() - JANELA_DIAS * 86_400_000) } },
+    where: { unitId: unit.id, leadId: String(leadId), createdAt: { gte: inicioDaJanela() } },
     orderBy: { createdAt: 'asc' },
     select: {
       id: true,
@@ -113,16 +117,16 @@ export async function avaliarLead(unit: Unit, leadId: number): Promise<VereditoD
   }
 }
 
-/** O preenchimento automático não tem turno: o «segurou» vai no último rastro do lead, para o fim de um turno seguinte poder subir. Nunca lança. */
-export async function anotarSegurado(unit: Unit, leadId: number, porque: string): Promise<void> {
+/** O preenchimento automático não tem turno: o passo vai no último rastro do lead (o «segurou» é o que deixa um turno seguinte subir). Nunca lança. */
+export async function anotarNoRastro(unit: Unit, leadId: number, titulo: string): Promise<void> {
   try {
     const t = await prisma.executionTrace.findFirst({ where: { unitId: unit.id, leadId: String(leadId) }, orderBy: { createdAt: 'desc' }, select: { id: true } });
     if (!t) return;
     const recorder = new TraceRecorder(t.id, unit.id);
     await syncRecorderSequence(recorder, t.id);
-    await recorder.step({ kind: 'THINKING', title: `${PASSO_SEGUROU} (${porque})`, payload: { leadId } });
+    await recorder.step({ kind: 'THINKING', title: titulo, payload: { leadId } });
   } catch (err) {
-    logger.warn({ err: String(err), leadId }, `${ID_REGUA_QUENTE}: não consegui anotar o segurado`);
+    logger.warn({ err: String(err), leadId }, `${ID_REGUA_QUENTE}: não consegui anotar no rastro`);
   }
 }
 
@@ -149,19 +153,26 @@ export async function aplicarReguaNaEscrita(a: {
   if (estado === 'desligado' || !ehRegraDeQualificacao(a.rule.kommoFieldName) || !/^\s*quente/i.test(String(a.value))) return passa;
   const v = await avaliarLead(a.unit, a.leadId);
   const morno = coergirValor(a.rule, 'Morno');
-  if (!v || v.quente || !morno.ok) return passa;
+  if (!v || !morno.ok) return passa;
   // o modelo grava «Quente» e chama `agendar_consulta` na mesma volta: a marcação em curso ainda não está no histórico
-  if (await aguardarMarcacaoDaIa(a.recorder.traceId)) return passa;
-  if (estado === 'seco') {
-    await a.recorder.step({ kind: 'THINKING', title: `SECO: a régua do Quente gravaria Morno (${v.porque})`, payload: { leadId: a.leadId } });
+  const prova = v.quente ? v.porque : (await aguardarMarcacaoDaIa(a.recorder.traceId)) ? 'marcação da IA no mesmo turno' : null;
+  if (prova) {
+    // no «só no papel» o aceite também fica anotado: é o que permite medir a precisão antes de ligar
+    if (estado === 'seco') await a.recorder.step({ kind: 'THINKING', title: `${PASSO_SECO_ACEITA} (${prova})`, payload: { leadId: a.leadId } });
     return passa;
   }
   let atual: string;
   try {
     atual = valorNoCartao(await a.kommo.getLead(a.leadId), a.rule.kommoFieldId);
   } catch (err) {
+    if (estado === 'seco') return passa;
     logger.warn({ err: String(err), leadId: a.leadId }, `${ID_REGUA_QUENTE}: não li o cartão — nada gravado`);
     return { acao: 'nao-gravar', porque: 'não consegui ler o cartão' };
+  }
+  if (estado === 'seco') {
+    // cartão que já está Quente a régua ligada não mudaria: não conta como segurado na medição
+    if (!/^\s*quente/i.test(atual)) await a.recorder.step({ kind: 'THINKING', title: `${PASSO_SECO_SEGURA} (${v.porque})`, payload: { leadId: a.leadId } });
+    return passa;
   }
   if (/^\s*quente/i.test(atual)) return { acao: 'nao-gravar', porque: 'o cartão já está Quente' };
   await a.recorder.step({ kind: 'THINKING', title: `${PASSO_SEGUROU} (${v.porque})`, payload: { leadId: a.leadId, pedido: a.value } });
@@ -183,9 +194,15 @@ interface Subida {
 async function subir(a: Subida, prazo: { expirou: boolean }): Promise<boolean> {
   if (a.leadId <= 0 || reguaQuenteEstado(a.unit.slug) !== 'ligado') return false;
   try {
+    // consulta curta antes: quase nenhum lead foi segurado, e ler 45 dias de histórico a cada turno é caro
+    const segurado = await prisma.executionStep.findFirst({
+      where: { title: { startsWith: PASSO_SEGUROU }, trace: { unitId: a.unit.id, leadId: String(a.leadId), createdAt: { gte: inicioDaJanela() } } },
+      select: { id: true },
+    });
+    if (!segurado) return false;
     const turnos = await carregarTurnos(a.unit, a.leadId);
     const passos = turnos.flatMap((t) => t.passos);
-    if (!passos.some((p) => p.title.startsWith(PASSO_SEGUROU)) || passos.some((p) => p.title.startsWith(PASSO_SUBIU))) return false;
+    if (passos.some((p) => p.title.startsWith(PASSO_SUBIU))) return false;
     const v = avaliarQuente(a.unit.slug, turnos);
     if (!v.quente) return false;
     const rule = (await prisma.leadFieldRule.findMany({ where: { unitId: a.unit.id, enabled: true } })).find((r) => ehRegraDeQualificacao(r.kommoFieldName));

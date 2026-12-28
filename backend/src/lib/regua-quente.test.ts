@@ -26,20 +26,22 @@ test('a Sofia consultar horários por conta própria não prova nada', () => {
   assert.equal(avalia([abre, turno('lombar', 'Entendi.', [passo('consultar_horarios 2026-12-29: 3 confirmado(s)')])]).quente, false);
 });
 
-test('não há «pediu para marcar» por texto: nenhuma destas frases é prova', () => {
-  for (const nao of [
-    'vou verificar minha agenda',
-    'preciso ver minha agenda primeiro',
-    'não sei se quero marcar ainda',
-    'ainda estou pensando se vou marcar',
-    'quero saber se precisa agendar',
-    'quando eu puder, quero marcar',
-    'quero marcar, mas não agora',
-    'vamos marcar outro dia',
-    'queria uma vaga de emprego',
-    'Quero marcar uma consulta',
+test('não há prova por fala livre: pedido escrito e valor depois da dor ficam Morno', () => {
+  const preco = turno('Qual o valor da consulta?');
+  for (const fala of [
+    'não tenho dor',
+    'to sem dor',
+    'a dor já passou',
+    'é pra minha mãe',
+    'só quero saber',
+    'vocês tratam hérnia?',
+    'Dói a lombar há 2 anos',
   ])
-    assert.equal(avalia([abre, turno(nao)]).quente, false, nao);
+    assert.equal(avalia([abre, turno(fala, 'Entendi.'), preco]).quente, false, fala);
+  for (const depois of ['to só pesquisando', 'vou ver com meu marido', 'não vou marcar agora'])
+    assert.equal(avalia([abre, turno('dói a lombar', 'Entendi.'), { ...preco, falas: [...preco.falas, depois] }]).quente, false, depois);
+  for (const pede of ['Quero marcar uma consulta', 'não sei se quero marcar ainda', 'quero marcar, mas não agora', 'vou verificar minha agenda'])
+    assert.equal(avalia([abre, turno(pede)]).quente, false, pede);
 });
 
 test('depois de uma oferta só o aceite estrito vale: dia, turno ou hora soltos não escolhem', () => {
@@ -55,17 +57,14 @@ test('depois de uma oferta só o aceite estrito vale: dia, turno ou hora soltos 
   assert.equal(avalia([abre, uma, turno('ok, obrigada')]).quente, false);
 });
 
-test('valor depois da dor faz Quente; valor sem contar a dor não', () => {
-  assert.equal(avalia([abre, turno('Qual o valor da consulta?')]).quente, false);
-  assert.equal(avalia([abre, turno('Dói a lombar', 'Entendi.'), turno('Qual o valor da consulta?')]).quente, true);
-});
-
 test('marcação feita é Quente mesmo com fala nenhuma', () => {
   assert.equal(avalia([turno(ANUNCIO, null, [passo('Consulta marcada: 29/12 09:00')])]).quente, true);
 });
 
+const OFERTA = turno('lombar', 'Tenho amanhã às 9h ou às 15h. Qual fica melhor?');
+
 test('outra região veta; cidade vizinha sem clínica não', () => {
-  const pede = (p: PassoDaRegua) => avalia([abre, turno('lombar', null, [p, passo('consultar_horarios 2026-12-29: 1')]), turno('Qual o valor da consulta?')]);
+  const pede = (p: PassoDaRegua) => avalia([abre, OFERTA, turno('pode ser às 15h', null, [p])]);
   assert.equal(pede(passo('Decisão: registra_cidade(leadId=1) → "⌂ Cidade"', 'Indaiatuba')).quente, true);
   assert.equal(pede(passo('Decisão: registra_cidade(leadId=1) → "⌂ Cidade"', 'Moro em Marabá')).quente, false);
   assert.equal(pede(passo('Decisão: registra_motivo_perda(leadId=1) → "⊘"', 'Outra cidade')).quente, false);
@@ -73,7 +72,7 @@ test('outra região veta; cidade vizinha sem clínica não', () => {
 
 test('conta gêmea -resgate é a mesma clínica: a própria cidade não é outra região', () => {
   for (const [slug, cidade] of [['doutor-hernia-salto-resgate', 'Salto'], ['doutor-hernia-tatui-resgate', 'Tatuí'], ['imperatriz-resgate', 'Imperatriz']] as const) {
-    const r = avalia([abre, turno('dói a lombar', null, [passo('Decisão: registra_cidade(leadId=1) → "⌂ Cidade"', cidade)]), turno('Qual o valor da consulta?')], slug);
+    const r = avalia([abre, OFERTA, turno('pode ser às 15h', null, [passo('Decisão: registra_cidade(leadId=1) → "⌂ Cidade"', cidade)])], slug);
     assert.equal(r.quente, true, slug);
   }
 });
