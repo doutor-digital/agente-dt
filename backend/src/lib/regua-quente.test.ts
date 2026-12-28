@@ -42,6 +42,14 @@ test('escolher entre os horários oferecidos faz Quente; «sim» a outra pergunt
   assert.equal(avalia([abre, turno('lombar', 'Faz tempo que dói?'), turno('sim')]).quente, false);
 });
 
+test('cumprimento e rotina depois da oferta não são escolha; «depois de amanhã» não é adiar; recusa educada não é pedido', () => {
+  const oferta = turno('lombar', 'Tenho amanhã às 9h ou às 15h. Qual fica melhor?');
+  for (const nao of ['obrigado, boa noite', 'trabalho de segunda a sexta']) assert.equal(avalia([abre, oferta, turno(nao)]).quente, false, nao);
+  assert.equal(avalia([abre, oferta, turno('pode ser depois das 14h')]).quente, true);
+  assert.equal(pedeParaMarcar('quero marcar para depois de amanhã'), true);
+  for (const nao of ['não gostaria de marcar, obrigado', 'não preciso agendar']) assert.equal(pedeParaMarcar(nao), false, nao);
+});
+
 test('valor depois da dor faz Quente; valor sem contar a dor não', () => {
   assert.equal(avalia([abre, turno('Qual o valor da consulta?')]).quente, false);
   assert.equal(avalia([abre, turno('Dói a lombar', 'Entendi.'), turno('Qual o valor da consulta?')]).quente, true);

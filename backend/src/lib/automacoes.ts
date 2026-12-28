@@ -2850,9 +2850,9 @@ export const AUTOMACOES: readonly Automacao[] = [
     nome: 'Lead só é «Quente» com prova de que quer marcar',
     resumo: 'A Sofia marca «Quente», o sistema confere a conversa e, sem prova de que o paciente quer marcar, grava «Morno».',
     oQueFaz:
-      'A qualificação «Quente» vira o evento QualifiedLead na Meta. Antes de gravá-la o código (sem modelo) exige UMA prova e que o paciente não seja de outra região: ele marcou ou escolheu um horário; respondeu a uma oferta de horários escolhendo; pediu para marcar ou perguntou por horário; ou perguntou o valor da consulta depois de contar a dor. O texto pronto do anúncio (1ª mensagem) não conta. Sem prova, grava «Morno» (que segue gerando LeadSubmitted) e deixa o passo «Régua do Quente: gravado Morno (motivo)». Se depois aparecer a prova, o fim do turno sobe para «Quente» uma vez. Nunca desce um cartão que já está Quente. Vale para a ferramenta da Sofia e para o preenchimento automático dos campos, no Kommo.',
+      '«Quente» vira QualifiedLead na Meta. O código (sem modelo) exige: marcou ou escolheu horário, pediu para marcar, ou perguntou o valor depois de contar a dor; e não ser de outra região. O texto do anúncio não conta. Sem prova grava «Morno» (segue gerando LeadSubmitted) e sobe depois se a prova aparecer. Só no Kommo.',
     pegadinha:
-      'Medido em 14–28/12 (319 conversas com qualificação gravada pela Sofia): 180 tiveram «Quente»; com a régua ficam 72; das que caem, nenhuma tinha consulta marcada pela Sofia nem vínculo de consulta na franquia (marcação só no Kommo pela recepção não foi medida). O QualifiedLead da rede cai na mesma proporção: a otimização de campanha que use esse evento fica com menos volume. Reconhece fala por padrão de texto, então erra — o erro é para o lado do Morno. Região: só barra com motivo «Outra cidade» ou cidade de outra clínica da rede. A etiqueta «Quente» que a Sofia aplica não muda. No «só no papel» nada muda no cartão: aparece o passo «SECO: a régua do Quente gravaria Morno».',
+      'Medido em 14–28/12: de 180 «Quente», ficam 71; o QualifiedLead cai junto. Reconhece a fala por padrão de texto. Nunca desce quem já está Quente. No «só no papel» só anota o passo «SECO».',
     risco: 'comportamento',
     temSeco: true,
     quandoVazio: 'desligado',

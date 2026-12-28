@@ -56,7 +56,9 @@ const PEDE_PARA_MARCAR = [
   /\bquando (?:posso|pode|podemos|tem vaga|consigo)\b/,
 ];
 /** Recusa ou adiamento na mesma frase: não é pedido. */
-const ADIA = /\b(?:nao (?:quero|vou|posso|consigo|tenho como|vai dar|da)|depois|mais (?:pra|para) frente|vou (?:ver|pensar)|outro momento|ano que vem|quando eu (?:puder|for))\b/;
+const ADIA = /\bnao (?:quero|queria|gostaria|preciso|desejo|pretendo|vou|posso|consigo|tenho como|vai dar|da)\b|\bdepois\b(?! (?:de amanha|das? \d))|\b(?:mais (?:pra|para) frente|vou (?:ver|pensar)|outro momento|ano que vem|quando eu (?:puder|for))\b/;
+/** «boa tarde» e «boa noite» são cumprimento, não turno escolhido; «trabalho de segunda a sexta» é rotina, não escolha. */
+const NAO_E_ESCOLHA = /\b(?:bom dia|boa (?:tarde|noite))\b|\bde segunda a \w+\b|.*\btrabalh.*/g;
 /** Resposta a uma oferta que escolhe quando: hora, dia da semana, turno. */
 const ESCOLHE_QUANDO = /\b(?:segunda|terca|quarta|quinta|sexta|sabado|amanha|manha|tarde|noite)\b|\b\d{1,2} ?(?:h|hrs?|horas?)\b|\b\d{1,2}:\d{2}\b|\bas \d{1,2}\b/;
 
@@ -86,7 +88,7 @@ export function foraDaRegiao(slug: string, passos: PassoDaRegua[]): string | nul
   const proprias = daTabela.length ? daTabela : [slug.replace(/^doutor-hernia-/, '').replace(/-/g, ' ')];
   const dita = ` ${limpo(cidade).replace(/[^a-z0-9]+/g, ' ')} `;
   if (proprias.some((c) => dita.includes(` ${c} `))) return null;
-  const outra = Object.keys(VALOR_POR_UNIDADE).flatMap(cidadesDe).find((c) => dita.includes(` ${c} `));
+  const outra = [...Object.keys(VALOR_POR_UNIDADE).flatMap(cidadesDe), 'salto', 'tatui'].find((c) => dita.includes(` ${c} `));
   return outra ? 'a cidade dele tem outra clínica da rede' : null;
 }
 
@@ -109,7 +111,7 @@ export function avaliarQuente(slug: string, turnos: TurnoDaRegua[]): VereditoDaR
     // só depois da 1ª resposta da clínica, e nunca o texto do anúncio repetido
     const dele = primeira >= 0 && i > primeira ? t.falas.filter((f) => limpo(f) !== doAnuncio) : [];
     if (dele.length) {
-      if (oferta && (pacienteAceitouHorario(historico, t.quando) || dele.some((f) => frases(f).some((x) => !ADIA.test(x) && ESCOLHE_QUANDO.test(x))))) {
+      if (oferta && (pacienteAceitouHorario(historico, t.quando) || dele.some((f) => frases(f).some((x) => !ADIA.test(x) && x.length <= 80 && ESCOLHE_QUANDO.test(x.replace(NAO_E_ESCOLHA, ' ')))))) {
         return { quente: true, porque: 'escolheu entre os horários oferecidos' };
       }
       if (dele.some(pedeParaMarcar)) return { quente: true, porque: 'pediu para marcar' };

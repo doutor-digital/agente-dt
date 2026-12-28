@@ -31,7 +31,7 @@ import {
   type PassoDaConversa,
   type SinaisDaConversa,
 } from './qualificacao-por-sinal.js';
-import { avaliarLead, reguaQuenteEstado } from './regua-quente-leitura.js';
+import { anotarSegurado, avaliarLead, reguaQuenteEstado } from './regua-quente-leitura.js';
 import { sexoPeloNome } from './sexo-pelo-nome.js';
 import { agoraLocalISO, consultaNoPassado } from '../agent/consulta-que-passou.js';
 import { fusoDaUnidade } from './fuso.js';
@@ -293,7 +293,10 @@ export async function preencherDaUnidade(
           const v = await avaliarLead(unit, alvo.leadId);
           if (v && !v.quente) {
             logger.info({ unit: unit.slug, leadId: alvo.leadId, porque: v.porque, simulado: regua === 'seco' }, 'preenche-campos: a régua do Quente segura em Morno');
-            if (regua === 'ligado') c = classificar({ ...sinaisDoAlvo(alvo), ferramentasChamadas: [] });
+            if (regua === 'ligado') {
+              c = { temperatura: 'Morno', porque: v.porque };
+              if (!simular) await anotarSegurado(unit, alvo.leadId, v.porque);
+            }
           }
         }
         await escrever(regraQualif, c.temperatura, c.porque, 'qualificacao');

@@ -2,7 +2,7 @@ import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { LeadFieldRule, Unit } from '@prisma/client';
 import { prisma } from './prisma.js';
-import { aplicarReguaNaEscrita, PASSO_SEGUROU, PASSO_SUBIU, subirQuemProvouDepois } from './regua-quente-leitura.js';
+import { aplicarReguaNaEscrita, montarTurnos, PASSO_SEGUROU, PASSO_SUBIU, subirQuemProvouDepois } from './regua-quente-leitura.js';
 
 const unit = { id: 'u1', slug: 'doutor-hernia-salto' } as Unit;
 const rule = {
@@ -67,6 +67,19 @@ test('cartão que já está Quente não desce', async () => {
 test('falha ao ler a conversa: vale o do modelo', async () => {
   linhas = null as never;
   assert.deepEqual(await escrever(), { acao: 'gravar', valor: 'Quente' });
+});
+
+test('rajada, marcador de pausa, áudio em sequência e salesbot', () => {
+  const t = montarTurnos(
+    [
+      { id: 'a', input: { message: 'oi' }, iaDecision: 'Tenho amanhã às 9h.', createdAt: new Date(), steps: [{ kind: 'THINKING', title: 'Áudio 1/2 transcrito (9ms)', payload: { transcript: 'quero marcar' } }] },
+      { id: 'b', input: { textos: ['pode ser'] }, iaDecision: '__coalesced_into__:a', createdAt: new Date(), steps: [] },
+      { id: 'c', input: { message: { add: [{ text: 'alô' }] } }, iaDecision: '__paused__', createdAt: new Date(), steps: [] },
+    ],
+    'America/Sao_Paulo',
+  );
+  assert.deepEqual(t.map((x) => x.falas), [['oi', 'quero marcar', 'pode ser'], [], ['alô']]);
+  assert.deepEqual(t.map((x) => x.resposta), ['Tenho amanhã às 9h.', null, null]);
 });
 
 test('quem foi segurado e depois pede para marcar sobe uma vez', async () => {

@@ -8,7 +8,7 @@
 import type { LeadFieldRule, Unit } from '@prisma/client';
 import { coergirValor } from '../agent/captura-unificada.js';
 import { ehRegraDeQualificacao } from '../agent/carimbos-do-agendamento.js';
-import type { TraceRecorder } from '../agent/trace-recorder.js';
+import { syncRecorderSequence, TraceRecorder } from '../agent/trace-recorder.js';
 import type { KommoClient, KommoFieldType, KommoLead } from '../services/kommo.service.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { fusoDaUnidade, partesNoFuso } from './fuso.js';
@@ -26,32 +26,54 @@ export function reguaQuenteEstado(slug: string | null | undefined): Estado {
 }
 
 interface LinhaDeTrace {
+  id?: string;
   input: unknown;
   iaDecision: unknown;
   createdAt: Date;
   steps: Array<{ kind: string; title: string; payload: unknown }>;
 }
 
+/** As falas do paciente nos três formatos de `input`: webhook do Kommo (`message.add[]`), salesbot (`message` texto) e turnos refeitos (`textos[]`). */
+function falasDaEntrada(input: unknown): unknown[] {
+  const i = (input ?? {}) as { message?: unknown; textos?: unknown };
+  if (typeof i.message === 'string') return [i.message];
+  const add = (i.message as { add?: Array<{ text?: unknown; type?: string }> } | undefined)?.add;
+  if (Array.isArray(add)) return add.filter((m) => (m.type ?? 'incoming') === 'incoming').map((m) => m.text);
+  return Array.isArray(i.textos) ? i.textos : [];
+}
+
+const TRANSCRICAO = /^Áudio (\d+\/\d+ )?transcrito/;
+const AGRUPADA = '__coalesced_into__:';
+
 export function montarTurnos(linhas: LinhaDeTrace[], tz: string): TurnoDaRegua[] {
   const dois = (n: number) => String(n).padStart(2, '0');
-  return linhas.map((l) => {
-    const msgs = (l.input as { message?: { add?: Array<{ text?: unknown; type?: string }> } } | null)?.message?.add;
+  const porId = new Map<string, TurnoDaRegua>();
+  const agrupadas: Array<{ dono: string; turno: TurnoDaRegua }> = [];
+  const turnos = linhas.map((l) => {
     const carga = (p: unknown) => (p ?? {}) as { value?: unknown; transcript?: unknown };
     const falas = [
-      ...(Array.isArray(msgs) ? msgs.filter((m) => (m.type ?? 'incoming') === 'incoming').map((m) => m.text) : []),
-      ...l.steps.filter((s) => s.title.startsWith('Áudio transcrito')).map((s) => carga(s.payload).transcript),
+      ...falasDaEntrada(l.input),
+      ...l.steps.filter((s) => TRANSCRICAO.test(s.title)).map((s) => carga(s.payload).transcript),
     ].filter((t): t is string => typeof t === 'string' && t.trim() !== '');
     const p = partesNoFuso(l.createdAt, tz);
-    return {
+    const decisao = typeof l.iaDecision === 'string' ? l.iaDecision : null;
+    const turno: TurnoDaRegua = {
       falas,
-      resposta: typeof l.iaDecision === 'string' ? l.iaDecision : null,
+      // `__paused__`, `__out_of_hours__`…: marcador, não é a Sofia falando
+      resposta: decisao && !decisao.startsWith('__') ? decisao : null,
       passos: l.steps.map((s) => {
         const v = carga(s.payload).value;
         return { kind: s.kind, title: s.title, valor: typeof v === 'string' ? v : null };
       }),
       quando: `${p.ano}-${dois(p.mes)}-${dois(p.dia)}T${dois(p.hora)}:${dois(p.min)}`,
     };
+    if (l.id) porId.set(l.id, turno);
+    if (decisao?.startsWith(AGRUPADA)) agrupadas.push({ dono: decisao.slice(AGRUPADA.length), turno });
+    return turno;
   });
+  // rajada: a fala agrupada é do turno que respondeu por ela
+  for (const { dono, turno } of agrupadas) porId.get(dono)?.falas.push(...turno.falas.splice(0));
+  return turnos;
 }
 
 async function carregarTurnos(unit: Unit, leadId: number): Promise<TurnoDaRegua[]> {
@@ -59,12 +81,13 @@ async function carregarTurnos(unit: Unit, leadId: number): Promise<TurnoDaRegua[
     where: { unitId: unit.id, leadId: String(leadId), createdAt: { gte: new Date(Date.now() - JANELA_DIAS * 86_400_000) } },
     orderBy: { createdAt: 'asc' },
     select: {
+      id: true,
       input: true,
       iaDecision: true,
       createdAt: true,
       steps: {
         where: {
-          OR: [...PREFIXOS_DE_PASSO, 'Decisão: registra_cidade', 'Decisão: registra_motivo_perda', 'Áudio transcrito', 'Régua do Quente:'].map((p) => ({
+          OR: [...PREFIXOS_DE_PASSO, 'Decisão: registra_cidade', 'Decisão: registra_motivo_perda', 'Áudio ', 'Régua do Quente:'].map((p) => ({
             title: { startsWith: p },
           })),
         },
@@ -83,6 +106,19 @@ export async function avaliarLead(unit: Unit, leadId: number): Promise<VereditoD
   } catch (err) {
     logger.warn({ err: String(err), leadId, unit: unit.slug }, `${ID_REGUA_QUENTE}: não consegui ler a conversa`);
     return null;
+  }
+}
+
+/** O preenchimento automático não tem turno: o «segurou» vai no último rastro do lead, para o fim de um turno seguinte poder subir. Nunca lança. */
+export async function anotarSegurado(unit: Unit, leadId: number, porque: string): Promise<void> {
+  try {
+    const t = await prisma.executionTrace.findFirst({ where: { unitId: unit.id, leadId: String(leadId) }, orderBy: { createdAt: 'desc' }, select: { id: true } });
+    if (!t) return;
+    const recorder = new TraceRecorder(t.id, unit.id);
+    await syncRecorderSequence(recorder, t.id);
+    await recorder.step({ kind: 'THINKING', title: `${PASSO_SEGUROU} (${porque})`, payload: { leadId } });
+  } catch (err) {
+    logger.warn({ err: String(err), leadId }, `${ID_REGUA_QUENTE}: não consegui anotar o segurado`);
   }
 }
 
