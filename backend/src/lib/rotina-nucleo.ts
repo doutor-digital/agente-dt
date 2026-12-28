@@ -45,9 +45,9 @@ import { CAMPOS_SYNC } from './franquia-sync.js';
 import { valorDoCampo } from './ponte-fila.js';
 import { comConsultaFutura } from './trava-perda.js';
 import { diaDaRetomada, diaDoCampoData, hojeNaUnidade, retomarEmDoCartao } from './espera-retomada.js';
-import { ETIQUETAS_DE_NAO_CONTATAR } from './sofia-fecha-quente-morno.js';
+import { temNaoContatar } from './nao-contatar.js';
 import { ETIQUETA_CURRICULO } from './nao-paciente.js';
-import { CAMPO, TAG_SEM_REGUA, nomesDoCampo } from './parados.js';
+import { CAMPO, nomesDoCampo } from './parados.js';
 import { epochDoCartao } from './paciente-para-cartao.js';
 
 export const DIA_S = 86_400;
@@ -147,17 +147,8 @@ export function marcasDoSilencio(marcas: readonly MarcaLida[], chave: string, an
 
 // ─── o que o CARTÃO diz (sem chamada nenhuma) ─────────────────────────────────────────────────────
 
-/** Etiquetas que dizem "não mande nada pra este paciente" (as do `etiquetas-auto` + as das outras travas). */
-const NAO_CONTATAR = [
-  'NO_FOLLOW_UP',
-  'NAO_PERTURBAR',
-  'BLOQUEADO_WHATSAPP',
-  'Fluxo · Opt-out WhatsApp',
-  ...ETIQUETAS_DE_NAO_CONTATAR,
-  TAG_SEM_REGUA,
-  ETIQUETA_CURRICULO,
-  'Fora do escopo',
-].map(normalizarNome);
+/** Além da lista única de «não contatar» (`nao-contatar.ts`): o que também tira da rotina. */
+const FORA_DA_ROTINA = [ETIQUETA_CURRICULO, 'Fora do escopo'].map(normalizarNome);
 
 export type Cartao = Pick<KommoLead, 'custom_fields_values' | '_embedded' | 'loss_reason_id'>;
 
@@ -215,7 +206,7 @@ export interface OpcoesDeCartao {
 /** Por que o cartão NÃO recebe toque — só o que se vê nele, de graça. `null` = pode seguir para o que custa chamada. */
 export function porQueNaoTocar(lead: Cartao, o: OpcoesDeCartao): RazaoDeFicar | null {
   const t = tags(lead);
-  if (NAO_CONTATAR.some((n) => t.includes(n))) return { codigo: 'nao-contatar', texto: 'etiqueta de não contatar, currículo ou fora do escopo' };
+  if (temNaoContatar(t) || FORA_DA_ROTINA.some((n) => t.includes(n))) return { codigo: 'nao-contatar', texto: 'etiqueta de não contatar, currículo ou fora do escopo' };
   if (/^\s*sim\s*$/i.test(String(valorDoCampo(lead.custom_fields_values, '✓ Opt-out WhatsApp') ?? ''))) {
     return { codigo: 'opt-out', texto: 'paciente pediu para não receber mensagens (✓ Opt-out WhatsApp)' };
   }

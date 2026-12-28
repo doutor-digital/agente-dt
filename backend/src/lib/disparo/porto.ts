@@ -10,6 +10,7 @@ import { env } from '../env.js';
 import { createKommoClient } from '../../services/kommo.service.js';
 import { credenciaisDaUnidade, enviarTemplate } from '../whatsapp-meta.js';
 import { conferenciaDaUnidade } from './conferencia.js';
+import { pediuParaNaoReceberNoCartao } from '../etiquetas-auto.js';
 import { leadsQuePediramSair } from './publico.js';
 import { contarSairam } from './saidas.js';
 import { telefoneWhatsapp } from './regras.js';
@@ -182,6 +183,18 @@ export function portoReal(unidades: ReadonlyMap<string, Unit>, avisarJoao: (text
       if (antes > 0) return true;
       // …ou em qualquer mensagem do cartão.
       return d.kommoLeadId ? (await leadsQuePediramSair(unidade(d.unitId), [d.kommoLeadId])).has(d.kommoLeadId) : false;
+    },
+
+    // o pedido de não receber marcado depois da montagem também segura (a onda pode ser aprovada dias depois)
+    reconferir: async (d) => {
+      if (!d.kommoLeadId) return null;
+      try {
+        const lead = await createKommoClient(unidade(d.unitId)).getLead(d.kommoLeadId);
+        return lead && pediuParaNaoReceberNoCartao(lead) ? { tipo: 'barrou', estado: 'descartado', motivo: 'pediu para não receber (etiqueta ou opt-out) depois da montagem' } : null;
+      } catch (err) {
+        // cartão que não existe mais é com a conferência seguinte; qualquer outra falha adia (não manda sem ler)
+        return (err as { status?: number })?.status === 404 ? null : { tipo: 'adiar', motivo: 'não consegui ler o cartão para conferir o «não contatar»' };
+      }
     },
 
     franquia: (d) => {

@@ -145,6 +145,14 @@ test('SERVIÇO não muda: o lembrete de consulta sai mesmo com motivo que encerr
   }
 });
 
+test('lembrete: a ETIQUETA de pedido explícito segura; «sem-follow-up» não', () => {
+  const CONSULTA = { etapa: 'Agendado', situacao_consulta: 'Agendado', data_consulta: '2026-11-17', hora_consulta: '14:30' };
+  const sai = (etiquetas: string[]) =>
+    decidirRegua(conv(CONSULTA, etiquetas), { vistos: new Map(), feitos: new Set() }, Z('2026-11-16T17:30:00Z'), U).disparos.map((d) => d.regra);
+  assert.deepEqual(sai(['sem-follow-up']), ['consulta-vespera']);
+  for (const e of ['nao-perturbar', 'fluxo-nao-perturbar', 'Fluxo · Nao perturbar']) assert.deepEqual(sai([e]), [], e);
+});
+
 test('aniversário: motivo que encerra segura (agora também «Não perturbar»); «Cancelamento de tratamento» NÃO segura (comportamento de antes)', () => {
   const dec = (attrs: Record<string, unknown>) => decidirRegua({ ...conv(attrs), aniversarioEm: '2026-11-17' }, { vistos: new Map(), feitos: new Set() }, Z('2026-11-17T12:30:00Z'), U).disparos.map((d) => d.regra);
   assert.deepEqual(dec({}), ['aniversario']);

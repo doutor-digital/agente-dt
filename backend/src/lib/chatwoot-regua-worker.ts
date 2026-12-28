@@ -20,6 +20,7 @@
  *    cartão ATIVO (nem ganho nem perdido) no Kommo da unidade — lá os robôs do Kommo já mandam. Tem: não manda, só deixa nota
  *    (e registra, para não tentar de novo). Não deu para consultar o Kommo: ligado NÃO manda e tenta no próximo ciclo.
  */
+import { temNaoContatar } from './nao-contatar.js';
 import { logger } from './logger.js';
 import { prisma } from './prisma.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
@@ -1289,7 +1290,7 @@ export async function cicloDaCaixa(deps: DepsDoCiclo, caixa: number, slug: strin
               }
             } else if (v.tipo === 'adaptar' && v.via === 'template') {
               // o reengajamento no lugar do encerramento respeita o que a clínica desligou («Robôs») e a etiqueta que segura a régua
-              const novo = ajustes.desligados.has('followup-48h') || c.etiquetas.includes('sem-follow-up') ? null : await reengajamentoNoLugar(c, unidade, aprovados).catch(() => null);
+              const novo = ajustes.desligados.has('followup-48h') || temNaoContatar(c.etiquetas) ? null : await reengajamentoNoLugar(c, unidade, aprovados).catch(() => null);
               if (!novo) {
                 resumo.cerebroCalou++;
                 if (esperaDoCerebro.size > 5_000) esperaDoCerebro.clear();

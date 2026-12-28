@@ -12,11 +12,11 @@
  *  - a fala da Sofia (robô do CRM, `agent_bot`) é um PISO: o paciente que ela respondeu não está esperando a equipe;
  *  - a passagem da Sofia (nota «Sofia passou esta conversa…» com a etiqueta `esperando-humano` de pé) abre a espera NO MOMENTO da passagem.
  */
+import { temNaoContatar } from '../nao-contatar.js';
 import { ETIQUETA_HISTORICO, janelaDe24hAberta } from '../chatwoot-regua.js';
 import { USUARIO_ROBO } from '../chatwoot-pausa.js';
 import { ETIQUETA_HUMANO } from '../chatwoot-sofia.js';
 import { ETIQUETA_SOFIA_ATENDENDO, sofiaPodeAtender } from '../chatwoot-sofia-atendendo.js';
-import { ETIQUETA_SEM_FOLLOW_UP } from '../disparo/chatwoot/filtro.js';
 import { ehRespostaDeCortesia } from '../cortesia.js';
 import { conversaJaAcabou, type FalaComHora } from '../encerramento.js';
 import { dentroDaJanela, localParaUtc, type JanelaDeEnvio } from '../crm-tarefas/regras.js';
@@ -280,7 +280,7 @@ export function decidirDemora(e: EntradaDaDecisao): Decisao {
     }
     if (passo === 'espera') {
       if (sofiaAtendendo) barra('a Sofia está atendendo (etiqueta sofia-atendendo)');
-      else if (tem(etiquetas, ETIQUETA_SEM_FOLLOW_UP)) barra('etiqueta sem-follow-up');
+      else if (temNaoContatar(etiquetas)) barra('etiqueta de não contatar (sem-follow-up, não perturbar…)');
       else if (e.conectorEhSofia) barra('a Sofia fala pelo mesmo usuário (sem o robô do CRM): não dá para saber se está conversando')
       else if (e.caixaOficial && !janelaDe24hAberta(e.espera.ultimaDoPaciente, e.agora)) barra('janela de 24 h do WhatsApp fechada');
       else if (sofiaPodeResponder && e.espera.ultimaDoPaciente && hora - e.espera.ultimaDoPaciente.getTime() < SOFIA_AINDA_LENDO_MS) barra('a Sofia ainda vai ler a conversa');

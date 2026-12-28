@@ -13,7 +13,7 @@
  * ciclo seguinte tenta de novo). Chave de emergência: `CHATWOOT_PAUSA_DO_CONTATO=0` (a mesma da Sofia) desliga.
  */
 
-import { ETIQUETAS_QUE_SEGURAM_NO_ENVIO } from './chatwoot-regua.js';
+import { etiquetaSeguraNoEnvio } from './chatwoot-regua.js';
 
 /** quanto vale «o contato não tem etiqueta» no mínimo (uma etiqueta posta agora é vista em até isto) */
 export const VALIDADE_DO_LIVRE_MS = 30 * 60_000;
@@ -36,7 +36,7 @@ export type MemoriaDoContato = Map<string, { ate: number; veredicto: VeredictoDo
 
 /** A etiqueta do contato que segura a régua, ou null. Compara sem caixa e sem espaço, como `herdarPausaDoContato`. */
 export function etiquetaDoContatoQueSegura(doContato: readonly string[]): string | null {
-  return doContato.find((e) => ETIQUETAS_QUE_SEGURAM_NO_ENVIO.includes(e.trim().toLowerCase())) ?? null;
+  return doContato.find(etiquetaSeguraNoEnvio) ?? null;
 }
 
 export interface ConferenciaDoContato {

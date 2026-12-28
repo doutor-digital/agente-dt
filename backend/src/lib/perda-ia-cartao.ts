@@ -6,7 +6,7 @@ import type { KommoLead } from '../services/kommo.service.js';
 import { caixinhaMarcada } from '../services/kommo.service.js';
 import { normalizarNome } from './kommo-schema.js';
 import { travaDaPerdaAutomatica, consultaJaOcorreu } from './trava-perda.js';
-import { ETIQUETAS_DE_NAO_CONTATAR } from './sofia-fecha-quente-morno.js';
+import { temNaoContatar } from './nao-contatar.js';
 import { diaDaRetomada, retomarEmDoCartao } from './espera-retomada.js';
 import { CAMPO, TAG_SEM_REGUA, nomesDoCampo } from './parados.js';
 import { ETIQUETA_CURRICULO } from './nao-paciente.js';
@@ -14,7 +14,7 @@ import { ETIQUETA_CURRICULO } from './nao-paciente.js';
 export const PERDIDO = 143;
 
 /** Etiquetas de quem já foi tratado (currículo, não contatar): o cartão fica como está. */
-const ETIQUETAS_QUE_SEGURAM = [TAG_SEM_REGUA, ...ETIQUETAS_DE_NAO_CONTATAR, ETIQUETA_CURRICULO].map(normalizarNome);
+const ETIQUETAS_QUE_SEGURAM = [TAG_SEM_REGUA, ETIQUETA_CURRICULO].map(normalizarNome);
 
 function temEtiqueta(lead: Pick<KommoLead, '_embedded'>, alvos: readonly string[]): boolean {
   return (lead._embedded?.tags ?? []).some((t) => alvos.includes(normalizarNome(t.name ?? '')));
@@ -39,7 +39,7 @@ export function porQueOCartaoFica(
   lead: Pick<KommoLead, '_embedded' | 'custom_fields_values'>,
   o: { agoraEpoch: number; tz: string; pausarIaFieldId: number | null },
 ): string | null {
-  if (temEtiqueta(lead, ETIQUETAS_QUE_SEGURAM)) return 'etiqueta de cartão já tratado (NO_FOLLOW_UP, CURRÍCULO...)';
+  if (temEtiqueta(lead, ETIQUETAS_QUE_SEGURAM) || temNaoContatar((lead._embedded?.tags ?? []).map((t) => t.name))) return 'etiqueta de cartão já tratado (NO_FOLLOW_UP, CURRÍCULO...)';
   // quem já consultou ou faltou é jornada da franquia (parados / franquia-move), não «recusa de lead»: o mesmo corte do motivo-perdido-ia
   if (consultaJaOcorreu(lead)) return 'a consulta já aconteceu ou o paciente faltou: é jornada da franquia';
   if (o.pausarIaFieldId !== null) {

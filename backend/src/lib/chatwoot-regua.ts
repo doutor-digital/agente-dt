@@ -14,6 +14,7 @@
  *  - NUNCA REPETE: a `chave` amarra a ocorrência (a consulta, o `desde` da etapa…). Remarcou → chave nova → avisa de novo.
  *  - Campo faltando no texto → não manda; o seco deixa UMA nota dizendo o que falta (por chave).
  */
+import { pediuParaNaoReceber, temNaoContatar } from './nao-contatar.js';
 import { ETIQUETAS_NAO_LEAD_GENERICA, temEtiquetaNaoLead } from './nao-lead.js';
 import { TEXTOS_PARAU } from './chatwoot-regua-textos.js';
 import { datasDaCopia } from './chatwoot-cartao-unico-copia.js';
@@ -758,7 +759,7 @@ export const AUTOMACOES_DAS_ROTINAS: readonly string[] = [...new Set(Object.valu
 
 /** As automações que MANDAM mensagem ao paciente (os alertas só deixam nota e avisam a equipe): são as que têm teto por dia. */
 /** Etiquetas que, relidas NA HORA do envio, seguram a mensagem ao paciente (a equipe assumiu, pediram para não insistir). */
-export const ETIQUETAS_QUE_SEGURAM_NO_ENVIO: readonly string[] = ['ia-pausada', 'sem-follow-up', 'nao-perturbar', 'não-perturbar'];
+export const etiquetaSeguraNoEnvio = (etiqueta: string): boolean => etiqueta.trim().toLowerCase() === 'ia-pausada' || temNaoContatar([etiqueta]);
 
 /**
  * Fase 2a do follow-up (14/12/2026): o ÚLTIMO portão da régua do CRM antes de mandar ao paciente. A decisão é tomada na listagem da caixa (início do ciclo) e
@@ -767,7 +768,7 @@ export const ETIQUETAS_QUE_SEGURAM_NO_ENVIO: readonly string[] = ['ia-pausada', 
  */
 export function motivoParaSegurarNoEnvio(r: { limite: Date; pacienteAgora: Date | null; sairEm: Date | null; etiquetas: readonly string[]; ligada: boolean }): string | null {
   if (r.sairEm) return 'o paciente pediu SAIR';
-  const etiqueta = r.etiquetas.find((e) => ETIQUETAS_QUE_SEGURAM_NO_ENVIO.includes(e.toLowerCase()));
+  const etiqueta = r.etiquetas.find(etiquetaSeguraNoEnvio);
   if (etiqueta) return `etiqueta «${etiqueta}»`;
   if (r.pacienteAgora && r.pacienteAgora > r.limite) return 'o paciente escreveu depois da decisão';
   if (!r.ligada) return 'a automação foi desligada';
@@ -813,7 +814,7 @@ const SITUACOES_DE_PE = new Set(['', 'Agendado', 'Confirmado', 'Remarcado']);
 const ETAPAS_COM_PACIENTE_ANDANDO = new Set(['Agendado', 'Confirmado', 'Compareceu', 'Pós-consulta', 'Fechou']);
 /** A etiqueta de candidato a vaga: a regra «📄 Currículo ou vaga de emprego» do próprio CRM a põe (nada novo reconhece fala aqui). */
 export const ETIQUETAS_DE_CANDIDATO: readonly string[] = ['curriculo', 'currículo'];
-const ETIQUETAS_QUE_ENCERRAM_O_CONTATO = [...ETIQUETAS_DE_CANDIDATO, ...ETIQUETAS_NAO_LEAD_GENERICA, 'fora-do-escopo', 'nao-perturbar', 'não-perturbar'];
+const ETIQUETAS_QUE_ENCERRAM_O_CONTATO = [...ETIQUETAS_DE_CANDIDATO, ...ETIQUETAS_NAO_LEAD_GENERICA, 'fora-do-escopo'];
 /** A conversa é de candidato a vaga (etiqueta posta pela regra do CRM ou pela equipe)? */
 export const conversaDeCandidato = (etiquetas: readonly string[]): boolean => etiquetas.some((e) => ETIQUETAS_DE_CANDIDATO.includes(e.toLowerCase()));
 const PEDE_RESPOSTA = /\b(oi|ol[aá]|bom dia|boa tarde|boa noite|sim|n[aã]o)\b/i;
@@ -941,7 +942,8 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
   const situ = str(a.situacao_consulta);
   const etapaTratamento = str(a.etapa_tratamento);
   const tratamento = str(a.funil) === 'Tratamento' || etapaTratamento !== '';
-  const semFollowUp = c.etiquetas.includes('sem-follow-up');
+  /** qualquer etiqueta da lista única (`sem-follow-up`, `nao-perturbar`, as do Kommo importadas…) */
+  const semFollowUp = temNaoContatar(c.etiquetas);
   const consulta = comMaisHorarios(momento(a.data_consulta, a.hora_consulta), a.outros_horarios_do_dia);
   /** consulta da agenda que é SESSÃO de tratamento: tem os lembretes de sessão (mais abaixo), não os de consulta comercial */
   const ehSessao = str(a.categoria_consulta) === 'Sessão';
@@ -1000,7 +1002,7 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
   const semContatoNosEsquecidos = semContato || encerramentoDeAntesNoCampoVelho;
   /** retomada de lead (Perdido 48/96/120 h, falta 48 h, decisão 4/7 d): para no SAIR da última fala, na pausa da equipe e no «não perturbar» (fase 2a, 14/12).
    *  Candidato a vaga NÃO entra aqui: tem a chave própria (`curriculo`), com seco/ligado. */
-  const semRetomada = semFollowUp || pediuSair || pausadaPelaEquipe || c.etiquetas.some((e) => ['nao-perturbar', 'não-perturbar'].includes(e.toLowerCase()));
+  const semRetomada = semFollowUp || pediuSair || pausadaPelaEquipe;
   if (!tratamento) {
     // follow-up: perdido há 48/96/120 h (no Kommo o de 96 h está com atraso 0 — defeito; aqui 96 h)
     const perdido = etapa === 'Perdido' ? novo('etapa', 'Perdido') : null;
@@ -1321,7 +1323,10 @@ export function candidatos(c: ConversaRegua, vistos: Vistos, ajustes?: AjustesDa
   }
   // a mesma regra com a mesma chave é o MESMO envio, venha de qual caminho vier (o «feitos» também vale entre ciclos)
   const vistosNoCiclo = new Set<string>();
+  // quem PEDIU para não receber não recebe nem lembrete/Pix/pós-atendimento; a nota interna para a equipe continua
+  const pedidoExplicito = pediuParaNaoReceber(c.etiquetas);
   return saida
+    .filter((k) => !pedidoExplicito || !!k.interna)
     .filter((k) => {
       const id = `${k.regra}|${k.chave}`;
       if (vistosNoCiclo.has(id)) return false;
