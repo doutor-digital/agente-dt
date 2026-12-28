@@ -92,8 +92,14 @@ def texto(m):
     corpo = lambda chave: ((m.get(chave) or {}).get('caption') or '').strip()
     if tipo == 'text':
         return ((m.get('text') or {}).get('body') or cont).strip()
-    if tipo == 'reaction':
+    if tipo in ('reaction', 'errors'):
+        # errors = 131051 «Message type unknown» do history_sync (mensagem de sistema, enquete, visualização única…): sem conteúdo
         return None
+    if tipo == 'media_placeholder':
+        return '[mídia]'  # a Kapso não chegou a baixar a mídia antiga («[Media - pending]»): o tipo não é conhecido
+    if tipo == 'edit':
+        e = (m.get('edit') or {}).get('message') or {}
+        return ('[mensagem editada] ' + ((e.get('text') or {}).get('body') or '')).strip()
     if tipo == 'image':
         return ('[imagem] ' + corpo('image')).strip()
     if tipo in ('audio', 'voice'):
@@ -110,7 +116,9 @@ def texto(m):
     if tipo == 'contacts':
         return '[contato compartilhado]'
     if tipo == 'button':
-        return ((m.get('button') or {}).get('text') or cont or '[botão]').strip()
+        b = m.get('button') or {}
+        t = (b.get('text') or '').strip()
+        return (t if t and not t.startswith('[') else (b.get('payload') or '').strip()) or '[botão]'
     if tipo == 'interactive':
         i = m.get('interactive') or {}
         r = i.get('button_reply') or i.get('list_reply') or {}
@@ -150,7 +158,7 @@ def ler(a, corte_ts):
             t = texto(m)
             tipos[m.get('type') or '?'] += 1
             if t is None:
-                pulos['reacao'] += 1
+                pulos['sem_conteudo_' + (m.get('type') or '?')] += 1
                 continue
             origens[k.get('origin') or '?'] += 1
             por[chave].append(dict(wamid=wamid, tel=tel, bsuid=bsuid, nome=(k.get('contact_name') or '').strip(),
