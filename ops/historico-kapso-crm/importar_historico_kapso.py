@@ -51,7 +51,7 @@ def cache_de(pasta, pnid):
 def baixar(a):
     chave = open(a.chave_arquivo).read().strip()
     destino = cache_de(a.pasta, a.pnid)
-    tmp = destino + '.parcial'
+    tmp = f'{destino}.parcial.{os.getpid()}'  # um por processo: duas baixadas ao mesmo tempo não se corrompem
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     n, pagina, falhas, depois = 0, 1, 0, None
     with os.fdopen(fd, 'w') as f:
