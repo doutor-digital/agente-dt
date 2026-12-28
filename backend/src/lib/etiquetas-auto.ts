@@ -19,6 +19,7 @@
  *
  * Tudo aqui é puro (cartão + relógio → decisão) para testar sem Kommo nem banco.
  */
+import { pediuParaNaoReceber, temNaoContatar } from './nao-contatar.js';
 import type { KommoLead } from '../services/kommo.service.js';
 import { normalizarNome } from './kommo-schema.js';
 
@@ -64,8 +65,6 @@ export function semListaDeTeste<T>(pipelineIntents: T): T {
   return resto as T;
 }
 
-/** Etiquetas que dizem "não mande nada pra este paciente". */
-const NAO_CONTATAR = ['NO_FOLLOW_UP', 'NAO_PERTURBAR', 'BLOQUEADO_WHATSAPP', 'Fluxo · Opt-out WhatsApp'];
 /** Perdido por não ser caso nosso: reativar seria insistir com quem a SDR já descartou. */
 const DESQUALIFICADO = ['Fora do escopo'];
 /**
@@ -124,10 +123,17 @@ function temEtiqueta(lead: Cartao, ...nomes: string[]): boolean {
   return nomes.some((n) => tags.includes(n));
 }
 
-/** O cartão diz «não contatar»: etiqueta (NO_FOLLOW_UP, NAO_PERTURBAR, BLOQUEADO_WHATSAPP, Fluxo · Opt-out WhatsApp) ou o campo «✓ Opt-out WhatsApp» = Sim. Também lido pela régua da Sofia (`follow-up-trava-final.ts`). */
+const nomesDasEtiquetas = (lead: Pick<Cartao, '_embedded'>) => (lead._embedded?.tags ?? []).map((t) => t.name);
+const marcouOptOut = (lead: Cartao) => /^\s*sim\s*$/i.test(String(valor(lead, CAMPO.OPT_OUT) ?? ''));
+
+/** O cartão diz «não contatar»: etiqueta da lista única (`nao-contatar.ts`) ou o campo «✓ Opt-out WhatsApp» = Sim. Também lido pela régua da Sofia (`follow-up-trava-final.ts`). */
 export function optOut(lead: Cartao): boolean {
-  if (temEtiqueta(lead, ...NAO_CONTATAR)) return true;
-  return /^\s*sim\s*$/i.test(String(valor(lead, CAMPO.OPT_OUT) ?? ''));
+  return temNaoContatar(nomesDasEtiquetas(lead)) || marcouOptOut(lead);
+}
+
+/** O paciente PEDIU para não receber (não perturbar, opt-out, bloqueio): é o que tira também o lembrete de consulta. */
+export function pediuParaNaoReceberNoCartao(lead: Cartao): boolean {
+  return pediuParaNaoReceber(nomesDasEtiquetas(lead)) || marcouOptOut(lead);
 }
 
 const dataBR = (seg: number) =>

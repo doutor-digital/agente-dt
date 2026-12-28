@@ -5,12 +5,13 @@
  * que são do CRM — etiqueta `sem-follow-up`, contato `interno`, outra conversa mais recente do mesmo telefone e quem recebeu outro
  * disparo há pouco. O lado seguro do erro é sempre o de NÃO mandar: se não deu para conferir SAIR ou a franquia, a pessoa fica de fora.
  */
+import { temNaoContatar } from '../../nao-contatar.js';
 import { conversaDoChatwoot, type ConversaRegua } from '../../chatwoot-regua.js';
 import { conversaLidaDoChatwoot } from '../../chatwoot-porta.js';
 import { papeisDosAtributos, type MapaDeEtapas } from '../../chatwoot-etapas.js';
 import { quemFalaPorTelefone } from '../../chatwoot-regua-worker.js';
 import { chaveDaPessoa, rotuloDaExclusao, telefoneWhatsapp, triar, type Candidato, type Elegivel, type MotivoDeExclusao, type SituacaoNaFranquia } from '../regras.js';
-import { ETIQUETA_SEM_FOLLOW_UP, passaNoFiltro, precisaResolverInteracao, type ConversaDoPublico, type Filtro } from './filtro.js';
+import { passaNoFiltro, precisaResolverInteracao, type ConversaDoPublico, type Filtro } from './filtro.js';
 
 /** Motivos que são do CRM (os outros são os de `MotivoDeExclusao`, os mesmos do Kommo). */
 export type MotivoDoCrm = 'acima-do-maximo' | 'nao-e-paciente' | 'sem-follow-up' | 'interno' | 'outra-conversa' | 'recebeu-disparo-recente' | 'sair-indisponivel';
@@ -172,7 +173,7 @@ export async function calcularPublico(filtro: Filtro, deps: DepsDoPublico, opcoe
   const candidatas: ConversaDoPublico[] = [];
   for (const c of noFiltro) {
     if (!(quem.get(c.id)?.fala ?? true)) nega('outra-conversa');
-    else if (c.etiquetas.some((e) => e.trim().toLowerCase() === ETIQUETA_SEM_FOLLOW_UP)) nega('sem-follow-up');
+    else if (temNaoContatar(c.etiquetas)) nega('sem-follow-up');
     else if (c.interno) nega('interno');
     else {
       const tel = telefoneWhatsapp(c.telefone);

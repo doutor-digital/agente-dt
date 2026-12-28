@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decidirFechamentoDaSofia, type OpcoesDaDecisaoDaSofia } from './trava-perda.js';
 import {
-  ETIQUETAS_DE_NAO_CONTATAR,
+  ETIQUETAS_PARA_MARCAR_NAO_CONTATAR,
   RETOMAR_EM_DIAS,
   classificarFala,
   etiquetaDeNaoContatar,
@@ -234,7 +234,7 @@ test('etiqueta de não contatar: a que a conta já usa — NO_FOLLOW_UP; Rio Ver
   assert.equal(await etiquetaDeNaoContatar({ id: 'c2' }, tagsDe('Fluxo · Opt-out WhatsApp', 'NAO_PERTURBAR', 'Fluxo · Não perturbar')), 'NAO_PERTURBAR');
   assert.equal(await etiquetaDeNaoContatar({ id: 'c3' }, tagsDe('Fluxo · Opt-out WhatsApp')), 'Fluxo · Opt-out WhatsApp');
   assert.equal(await etiquetaDeNaoContatar({ id: 'c4' }, { listLeadTags: async () => { throw new Error('429'); } } as never), 'NO_FOLLOW_UP');
-  assert.deepEqual([...ETIQUETAS_DE_NAO_CONTATAR], ['NO_FOLLOW_UP', 'NAO_PERTURBAR', 'Fluxo · Opt-out WhatsApp']);
+  assert.deepEqual([...ETIQUETAS_PARA_MARCAR_NAO_CONTATAR], ['NO_FOLLOW_UP', 'NAO_PERTURBAR', 'Fluxo · Opt-out WhatsApp']);
 });
 
 test('etiquetarNaoContatar aplica a etiqueta no cartão; falha de Kommo devolve null sem lançar', async () => {

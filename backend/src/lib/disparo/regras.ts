@@ -19,6 +19,7 @@ export type MotivoDeExclusao =
   | 'repetido-na-lista'
   | 'ja-na-campanha'
   | 'pediu-sair'
+  | 'nao-contatar'
   | 'numero-errado'
   | 'consulta-futura'
   | 'tratamento-aberto'
@@ -47,6 +48,7 @@ export const ROTULO_DA_EXCLUSAO: Record<MotivoDeExclusao, string> = {
   'repetido-na-lista': 'mesmo telefone mais de uma vez na lista',
   'ja-na-campanha': 'já está nesta campanha (não manda duas vezes)',
   'pediu-sair': 'pediu para sair (SAIR)',
+  'nao-contatar': 'etiqueta de não contatar ou opt-out no cartão',
   'numero-errado': 'cartão marcado «número errado» (mensagem automática de empresa ou engano)',
   'consulta-futura': 'tem consulta marcada na franquia',
   'tratamento-aberto': 'tem tratamento aberto na franquia',
@@ -123,6 +125,8 @@ export interface Candidato {
   leadId: number | null;
   /** o cartão tem a etiqueta «número errado» (a automação da resposta ao disparo, ou a equipe à mão) */
   numeroErrado?: boolean;
+  /** o cartão diz «não contatar» (lista única `nao-contatar.ts` ou «✓ Opt-out WhatsApp») */
+  naoContatar?: boolean;
   /** nome do CONTATO (não o título do cartão, que a SDR enche de data e origem) */
   nome: string | null;
   telefoneBruto: string | null;
@@ -191,6 +195,12 @@ export async function triar(candidatos: Candidato[], ctx: ContextoDoPublico): Pr
   const vistos = new Set<string>();
   const elegiveis: Elegivel[] = [];
   const porChave = new Map<string, Elegivel>();
+  // vale para a PESSOA: um cartão da lista com a etiqueta tira todos os do mesmo telefone, em qualquer ordem
+  const calados = new Set<string>();
+  for (const c of candidatos) {
+    const tel = c.naoContatar ? telefoneWhatsapp(c.telefoneBruto) : null;
+    if (tel) calados.add(chaveDaPessoa(tel));
+  }
 
   for (const c of candidatos) {
     if (!(c.telefoneBruto ?? '').replace(/\D/g, '')) {
@@ -224,6 +234,10 @@ export async function triar(candidatos: Candidato[], ctx: ContextoDoPublico): Pr
     }
     if (ctx.pediramSair.has(chave)) {
       nega('pediu-sair');
+      continue;
+    }
+    if (calados.has(chave)) {
+      nega('nao-contatar');
       continue;
     }
     if (ctx.numerosErrados?.has(chave)) {

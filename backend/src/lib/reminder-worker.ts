@@ -17,6 +17,7 @@
  * O passo 3 é o que faltava: até 22/09/2026 a janela fechada caía direto na tarefa, e a tarefa
  * ninguém lia — na Serra só 4 dos 17 pacientes receberam qualquer confirmação.
  */
+import { pediuParaNaoReceberNoCartao } from './etiquetas-auto.js';
 import { prisma } from './prisma.js';
 import { SO_CARTAO_DO_KOMMO } from './chatwoot-lead.js';
 import { logger } from './logger.js';
@@ -562,6 +563,10 @@ async function lembrarUnidade(unit: Unit): Promise<(() => Promise<void>) | null>
         logger.info({ unit: unit.slug, kommoLeadId: link.kommoLeadId, etapa, toque }, 'confirmação: cartão fora de agendado, não sai');
         continue;
       }
+      if (lead && pediuParaNaoReceberNoCartao(lead)) {
+        logger.info({ unit: unit.slug, kommoLeadId: link.kommoLeadId, toque }, 'confirmação: paciente pediu para não receber, não sai');
+        continue;
+      }
       const oficiais = await mensagensOficiais(kommo, link.kommoLeadId, 40).catch(() => null);
       // Desde quando vale a desistência: o momento em que o horário atual foi gravado. `link` foi lido antes da
       // reconciliação acima — se ela acabou de trocar o horário, o que o paciente escreveu antes é da consulta velha.
@@ -812,6 +817,10 @@ async function lembrarManhaUnidade(unit: Unit): Promise<void> {
       const oficiais = await mensagensOficiais(kommo, link.kommoLeadId, 40).catch(() => null);
       if (!lead || !pipes?.length || !oficiais) {
         soma('leitura_falhou');
+        continue;
+      }
+      if (pediuParaNaoReceberNoCartao(lead)) {
+        soma('pediu_nao_receber');
         continue;
       }
       const pipe = lead.status_id ? (pipes.find((p) => p.id === lead.pipeline_id) ?? pipes.find((p) => p.statuses?.some((st) => st.id === lead.status_id))) : undefined;

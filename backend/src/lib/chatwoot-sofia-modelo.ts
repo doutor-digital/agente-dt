@@ -34,6 +34,7 @@
  * REGISTRO (`sofia_evento`, para medir): tipo `modelo-janela` (ligado) ou `modelo-janela-seco` (seco), `nome` = `enviar` | `nao:<código>`, `detalhe` = JSON (modelo, variáveis, motivo, id da
  * mensagem do paciente, caixa). Depois do envio: `modelo-janela-ok` (`detalhe` = `msg:<id>`) ou `modelo-janela-falhou`. A marca é gravada ANTES do envio (um deploy no meio não repete).
  */
+import { temNaoContatar } from './nao-contatar.js';
 import { z } from 'zod';
 import type { Unit } from '@prisma/client';
 import { logger } from './logger.js';
@@ -651,7 +652,7 @@ export async function varrerModelo(deps: DepsDoModelo): Promise<ResumoDaVarredur
         descartar('ja-tem-gente');
         continue;
       }
-      if (lida.etiquetas.includes('sem-follow-up')) {
+      if (temNaoContatar(lida.etiquetas)) {
         descartar('sem-follow-up');
         continue;
       }

@@ -86,7 +86,7 @@ export type MotivoDeRecusa =
   | 'cancelamento-na-descricao';
 
 /** O que a equipe lê: curto, sem jargão. Usado no grupo e na nota do cartão. */
-export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'nome-duvidoso' | 'nome-nao-bate' | 'cartao-adiante' | 'cartao-adiante-outro-nome' | 'conflito-tramitacao' | 'modelo' | 'meta-recusou' | 'incerto', string>> = {
+export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'nome-duvidoso' | 'nome-nao-bate' | 'cartao-adiante' | 'cartao-adiante-outro-nome' | 'conflito-tramitacao' | 'nao-contatar' | 'modelo' | 'meta-recusou' | 'incerto', string>> = {
   'sem-telefone': 'sem telefone',
   'telefone-invalido': 'telefone inválido (não é celular com DDD)',
   'telefones-diferentes': 'mais de um telefone na descrição',
@@ -100,6 +100,7 @@ export const TEXTO_DO_MOTIVO: Readonly<Record<MotivoDeRecusa | 'nome-duvidoso' |
   'cancelamento-na-descricao': 'a descrição fala em cancelamento/falta — confira',
   'cartao-adiante': 'o cliente já tem cartão adiante da análise (Compareceu, Contrato, ganho ou em outro funil)',
   'cartao-adiante-outro-nome': 'o telefone tem cartão ganho ou de outro funil com outro nome: confira',
+  'nao-contatar': 'o cliente pediu para não receber mensagens (etiqueta ou opt-out no cartão)',
   modelo: 'modelo não aprovado',
   'meta-recusou': 'a Meta recusou o envio',
   incerto: 'não sei se saiu (a Meta não respondeu)',

@@ -18,7 +18,7 @@ import type { ContextoChatwoot } from '../../mcp-remoto/chatwoot.js';
 import { CAIXAS_HISTORICO, CAIXAS_REGUA, conversaDoChatwoot } from '../chatwoot-regua.js';
 import { primeiroNomeSeguro, textoFinal, valoresDasVariaveis } from '../disparo/regras.js';
 import { conversaDoPublico } from '../disparo/chatwoot/publico.js';
-import { ETIQUETA_SEM_FOLLOW_UP } from '../disparo/chatwoot/filtro.js';
+import { temNaoContatar } from '../nao-contatar.js';
 import type { CaixaOficial, ConferenciaDoModelo } from '../disparo/chatwoot/canal.js';
 import {
   ATRASO_MAXIMO_DO_LEMBRETE_MS,
@@ -250,7 +250,7 @@ async function conferirConversa(c: Ctx, t: CrmTarefa): Promise<{ barrado: Barrad
   const conv = conversaDoPublico(raw);
   const nome = conversaDoChatwoot(raw)?.nome || t.contatoNome;
   if (!conv || Number(raw?.inbox_id) !== t.caixa || CAIXAS_REGUA[t.caixa] !== c.u.slug || CAIXAS_HISTORICO.has(t.caixa)) return { barrado: { estado: 'barrada', motivo: 'a conversa saiu da caixa da unidade (ou virou grupo)' }, nome };
-  if (conv.etiquetas.some((e) => e.trim().toLowerCase() === ETIQUETA_SEM_FOLLOW_UP)) return { barrado: { estado: 'barrada', motivo: 'a conversa tem a etiqueta sem-follow-up' }, nome };
+  if (temNaoContatar(conv.etiquetas)) return { barrado: { estado: 'barrada', motivo: 'a conversa tem a etiqueta sem-follow-up ou de não contatar' }, nome };
   if (conv.interno) return { barrado: { estado: 'barrada', motivo: 'contato interno' }, nome };
   if (t.contatoId != null && conv.contatoId != null && conv.contatoId !== t.contatoId) return { barrado: { estado: 'barrada', motivo: 'o contato da conversa mudou desde o agendamento' }, nome };
   return { barrado: null, nome };
