@@ -70,7 +70,7 @@ export const MODELO_DA_FRENTE = 'claude-haiku-5-5';
 
 /**
  * Troca de modelos de janeiro (João, 25/12/2026; só a partir de 01/01): chave POR UNIDADE `ia-barata-frente-sonnet-55`, nasce DESLIGADA. Ligada ela
- * faz duas coisas e nada mais: (1) a frente passa a valer também com o modelo da unidade no Sonnet 5.5, que pensa; (2) as unidades de
+ * faz três coisas e nada mais: (0) pede à frente Haiku, no Kommo, a qualificação (`NOTA_DE_QUALIFICACAO`); (1) a frente passa a valer também com o modelo da unidade no Sonnet 5.5, que pensa; (2) as unidades de
  * `UNIDADES_QUE_ENTRAM_NA_FRENTE` passam a poder ter a frente. Quem liga a frente continua sendo `ia-barata-na-frente`.
  */
 export const ID_FRENTE_COM_SONNET_55 = 'ia-barata-frente-sonnet-55';
@@ -259,7 +259,7 @@ Nos outros casos (saudação, acolher e explorar a dor, perguntas simples já re
  * É instrução, não garantia: quem garante campo preenchido é o `preenche-campos`.
  */
 export const NOTA_DE_QUALIFICACAO = `## Qualificação (obrigatória, o paciente não vê)
-Se \`registra_qualificacao\` está entre os campos de \`registrar_campo\`: a partir da segunda mensagem do paciente, quando ele disser o que sente, perguntar preço ou horário, ou reagir a uma proposta, chame \`registrar_campo\` com esse campo NESTE turno, além de responder, pelo critério escrito na regra do campo. Se o interesse dele mudou desde o último registro, registre de novo.`;
+Se \`registra_qualificacao\` está entre os campos de \`registrar_campo\`: a partir da segunda mensagem do paciente, quando ele disser o que sente, perguntar preço ou horário, ou reagir a uma proposta, chame \`registrar_campo\` com esse campo NESTE turno, pelo critério escrito na regra do campo, sem escrever nada ao paciente junto da chamada: responda só depois do resultado dela. Registre uma vez; só registre de novo se o interesse dele mudar claramente (passou a querer marcar, ou desistiu).`;
 
 /** O que vai no fim do prompt da frente nesta unidade. Com a chave de janeiro desligada é `NOTA_DA_FRENTE`, byte a byte. */
 export function notaDaFrente(slug: string): string {

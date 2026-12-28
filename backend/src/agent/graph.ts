@@ -1355,7 +1355,7 @@ export async function buildAgentGraph(
             : atenderPelaFrente({
                 frente,
                 mensagens: finalMessages,
-                nota: notaDaFrente(unit.slug),
+                ...(frente?.espec.provedor === 'anthropic' ? { nota: notaDaFrente(unit.slug) } : {}),
                 principal,
                 modeloDaUnidade: modelName,
                 ...(frente ? { modeloDaFrente: frente.espec.modelo } : {}),
