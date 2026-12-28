@@ -43,3 +43,10 @@ test('lista da caixa: arquivo de outra origem não encerra a leitura', async () 
   assert.equal(ids(r.paginas).length, 51);
   assert.deepEqual(pedidas, [1, 2, 3, 4]);
 });
+
+test('lista da caixa: caixa só com histórico volta vazia, mas diz que há histórico (não é leitura que falhou)', async () => {
+  const soHistorico = await ler(caixa(lote(80, 1, (id) => historico(id))).lerPagina);
+  assert.deepEqual([soHistorico.paginas.length, soHistorico.historicoFora], [0, true]);
+  const vazia = await ler(caixa([]).lerPagina);
+  assert.ok(!vazia.historicoFora);
+});

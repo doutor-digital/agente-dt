@@ -151,6 +151,10 @@ export function vemDoHistoricoDaKapso(raw: any): boolean {
   const marca: unknown = raw?.additional_attributes?.meta_conversation_id;
   return typeof marca === 'string' && marca.startsWith('kapso:');
 }
+/** Histórico da Kapso que segue arquivado (resolvido, com a etiqueta `historico`): ninguém age nele nem o escolhe como «a conversa do paciente». */
+export function ehHistoricoArquivadoDaKapso(raw: any, agora: Date = new Date()): boolean {
+  return vemDoHistoricoDaKapso(raw) && ehArquivo(raw, agora);
+}
 /** Arquivo que mesmo assim vale no funil: tem etapa (a do Kommo, gravada na unificação). */
 export function arquivoComEtapa(raw: any, agora: Date = new Date()): boolean {
   const etapa = raw?.custom_attributes?.etapa;

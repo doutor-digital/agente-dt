@@ -140,7 +140,7 @@ export function depsReaisDaCaixa(p: { slug: string; caixa: number; ctx: Contexto
         .map((c) => c as { id?: unknown; last_activity_at?: unknown; timestamp?: unknown; custom_attributes?: Record<string, unknown> })
         .filter((c) => Number.isInteger(Number(c.id)) && epoch(c.last_activity_at ?? c.timestamp) * 1000 >= ativasDesde.getTime());
       // listagem VAZIA numa caixa de atendimento não é «dia sem conversa»: é leitura que falhou (Chatwoot fora, resposta nula). Falha o passo, que tenta de novo.
-      if (lidas.paginas.flat().length === 0) throw new Error('a listagem de conversas do Chatwoot veio vazia');
+      if (lidas.paginas.flat().length === 0 && !lidas.historicoFora) throw new Error('a listagem de conversas do Chatwoot veio vazia');
       naoLidas = Math.max(0, ativas.length - MAX_CONVERSAS);
       // a listagem parou no teto de páginas E tudo o que ela trouxe ainda é ativo desde ontem: há conversa ativa depois do corte (conta ao menos 1)
       if (lidas.truncada && ativas.length === lidas.paginas.flat().length) naoLidas += 1;

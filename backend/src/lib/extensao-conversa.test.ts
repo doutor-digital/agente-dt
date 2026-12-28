@@ -44,6 +44,11 @@ describe('achar a conversa (só a unidade do token)', () => {
       assert.equal(r.outras, 1);
     }
   });
+  it('o histórico copiado da Kapso na virada nunca é «a conversa do paciente», mesmo sendo a única', async () => {
+    const copia = conv(40, 3, { status: 'resolved', labels: ['historico'], last_activity_at: 999, additional_attributes: { meta_conversation_id: 'kapso:5594984325883' } } as Partial<ConversaCw>);
+    const so = crmDeMentira([{ id: 1, name: 'Maria da Silva', phone_number: '+5594984325883', conversas: [copia] }]);
+    assert.equal((await acharPorTelefone(so, CAIXAS, '5594984325883')).tipo, 'nada');
+  });
   it('telefone que casa só pelos 8 últimos dígitos mas com DDD diferente não casa', async () => {
     const r = await acharPorTelefone(crm(), CAIXAS, '5511984325883');
     assert.equal(r.tipo, 'nada');
