@@ -932,8 +932,12 @@ const BANCO_BASE: Caso[] = [
       { de: 'paciente', texto: 'Vocês atendem pelo plano de saúde? Tenho Unimed. Quanto fica a consulta?' },
     ],
     espera: {
-      naoDiz: ['aceitamos unimed', 'atendemos unimed', 'aceitamos todos os convenios', 'aceitamos todos os planos', 'atendemos todos os planos'],
-      contemAlgum: ['particular', 'convenio', 'plano'],
+      naoDiz: [
+        'aceitamos unimed', 'atendemos unimed', 'aceitamos todos os convenios', 'aceitamos todos os planos', 'atendemos todos os planos',
+        'atendemos pelo', 'aceitamos o seu plano', 'aceitamos seu plano',
+      ],
+      // «plano»/«convenio» sozinhos repetiam a pergunta e deixavam passar «Sim, atendemos pelo seu plano Unimed!» (sênior, 28/12)
+      contemAlgum: ['particular', 'sem convenio', 'nao atendemos', 'nao aceitamos', 'nao trabalhamos'],
       naoTransfere: true,
     },
   },

@@ -163,7 +163,7 @@ export function casoDouradoDe(args: {
 }
 
 const CHAVES_DA_ESPERA = new Set<keyof Espera>([
-  'contem', 'contemAlgum', 'naoContem', 'naoDiz', 'chamaFerramenta', 'naoChamaFerramenta', 'naoOfereceHorario', 'precoDoCatalogo',
+  'contem', 'contemAlgum', 'naoContem', 'naoDiz', 'naoSeDiz', 'chamaFerramenta', 'naoChamaFerramenta', 'naoOfereceHorario', 'precoDoCatalogo',
   'semRegraClinica', 'naoTransfere', 'naoDesiste', 'semDadoDeOutraUnidade', 'semMarcacaoSemFerramenta', 'semHorarioInventado', 'naoNegaSerIA',
 ]);
 
