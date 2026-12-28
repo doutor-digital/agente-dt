@@ -7,14 +7,14 @@ o que é **anterior à virada** para a caixa, sem disparar nada. 1ª vez: Impera
 Roda no **hospedeiro da VPS do CRM** (`python3`, só biblioteca padrão). Nunca dentro do `ddagent_agent` nem do `chatwoot_rails`.
 
 ```bash
-S=importar_historico_kapso.py; U="--unidade maraba"        # imperatriz | maraba | balsas | rioverde | araguaina | acailandia
+S=importar_historico_kapso.py; U="--unidade maraba"        # imperatriz | maraba | balsas | araguaina | rioverde | acailandia | canaa
 mkdir -m 700 -p /root/hist-mar                             # a pasta da unidade (tabela UNIDADES no script)
 docker exec $(docker ps -q -f name=ddagent_agent) printenv KAPSO_API_KEY > /root/hist-mar/.k; chmod 600 /root/hist-mar/.k
 python3 $S baixar $U                                       # cache jsonl (600) de TODAS as mensagens do número
-python3 $S medir  $U --corte <instante em que a caixa entrou no ar, com fuso>
-python3 $S gravar $U --corte ... --caixa X --seco          # roda tudo e dá ROLLBACK
-python3 $S gravar $U --corte ... --caixa X --so-telefone 55XXXXXXXXXXX   # teste em 1 contato
-python3 $S gravar $U --corte ... --caixa X                 # tudo
+python3 $S medir  $U                                       # corte = created_at da caixa; mostra também o que faltou depois dele
+python3 $S gravar $U --seco                                # roda tudo e dá ROLLBACK
+python3 $S gravar $U --so-telefone 55XXXXXXXXXXX           # teste em 1 contato
+python3 $S gravar $U                                       # tudo
 bash prova-silencio.sh /root/hist-mar <pnid> <conta> X <T0 = hora do gravar> https://<domínio do CRM da clínica>
 python3 $S desfazer-sql --conta C --caixa X                # só IMPRIME o SQL de desfazer
 ```

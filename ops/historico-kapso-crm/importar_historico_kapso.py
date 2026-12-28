@@ -14,7 +14,7 @@ Roda no HOSPEDEIRO da VPS do CRM (python3, só biblioteca padrão). Dado de paci
   gravar        --pnid P --pasta D --corte ISO --conta C --caixa X [--so-telefone T] [--limite N] [--seco]
   desfazer-sql  --conta C --caixa X [--marca M]         só IMPRIME o SQL de desfazer (não executa)
 
---unidade NOME preenche pnid, conta, pasta, chave e marca (tabela UNIDADES). Caixa e corte vão sempre na linha de comando.
+--unidade NOME preenche pnid, conta, caixa, pasta e chave (tabela UNIDADES). Sem --corte, vale o created_at da caixa no Chatwoot.
 
 Regras (ver README.md):
 - Só entra mensagem ANTES de --corte (instante da virada). Mensagem cujo wamid já está na caixa é pulada (idempotente).
@@ -33,14 +33,16 @@ from datetime import datetime, timezone
 API = 'https://api.kapso.ai/platform/v1/whatsapp/messages'
 MARCA_PADRAO = 'kapso_history_20261228'
 
-# viradas de 28/12/2026. A caixa e o corte (instante em que a caixa entrou no ar) NÃO ficam aqui: só existem na hora da virada.
+# viradas de 28/12/2026. Corte = instante em que a caixa entrou no ar = `inboxes.created_at` (lido do banco quando não é passado).
+# Imperatriz virou em 23/12 num momento que não é o da criação da caixa: o corte dela é fixo.
 UNIDADES = {
-    'imperatriz': dict(pnid='1192220830640227', conta=6, pasta='/root/hist-itz'),
-    'maraba': dict(pnid='1151492601378435', conta=9, pasta='/root/hist-mar'),
-    'balsas': dict(pnid='348263228374052', conta=10, pasta='/root/hist-bal'),
-    'rioverde': dict(pnid='555947407590827', conta=12, pasta='/root/hist-rvd'),
-    'araguaina': dict(pnid='1026929300507198', conta=13, pasta='/root/hist-ara'),
-    'acailandia': dict(pnid='932240156628996', conta=8, pasta='/root/hist-aca'),
+    'imperatriz': dict(pnid='1192220830640227', conta=6, caixa=12, pasta='/root/hist-itz', corte='2026-12-23T15:50:00-03:00'),
+    'maraba': dict(pnid='1151492601378435', conta=9, caixa=13, pasta='/root/hist-mar'),
+    'balsas': dict(pnid='348263228374052', conta=10, caixa=14, pasta='/root/hist-bal'),
+    'araguaina': dict(pnid='1026929300507198', conta=13, caixa=15, pasta='/root/hist-ara'),
+    'rioverde': dict(pnid='555947407590827', conta=12, caixa=16, pasta='/root/hist-rvd'),
+    'acailandia': dict(pnid='932240156628996', conta=8, caixa=17, pasta='/root/hist-aca'),
+    'canaa': dict(pnid='1093844343801955', conta=11, caixa=18, pasta='/root/hist-can'),
 }
 
 
@@ -203,6 +205,8 @@ def utc(ts):
 
 
 def medir(a):
+    if a.caixa and a.conta:
+        print(f'corte {a.corte}; depois do corte e fora da caixa: {json.dumps(buraco_apos_o_corte(a, corte_de(a.corte)))}')
     por, pulos, tipos, origens = ler(a, corte_de(a.corte))
     msgs = [m for v in por.values() for m in v]
     if not msgs:
@@ -322,6 +326,41 @@ SELECT 'REG ' || json_build_object('chave_fim', right(chave, 4), 'contato', cont
 """
 
 
+def psql(sql):
+    pg = subprocess.run(['docker', 'ps', '-q', '-f', 'name=chatwoot_postgres'], capture_output=True, text=True).stdout.split()[0]
+    return subprocess.run(['docker', 'exec', '-i', pg, 'sh', '-c',
+                           'psql -v ON_ERROR_STOP=1 -X -q -At -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-chatwoot_production}"'],
+                          input=sql, text=True, capture_output=True)
+
+
+def consulta(sql):
+    r = psql(sql)
+    if r.returncode != 0:
+        sys.exit(f'não li o banco do CRM: {r.stderr[-500:]}')
+    return r.stdout.split('\n')[:-1]
+
+
+def corte_da_caixa(conta, caixa):
+    # o Chatwoot guarda created_at em UTC sem fuso
+    linhas = consulta(f"""SELECT to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS') || '+00:00' FROM inboxes WHERE id = {int(caixa)} AND account_id = {int(conta)};""")
+    if not linhas:
+        sys.exit(f'a caixa {caixa} não existe na conta {conta}')
+    return linhas[0]
+
+
+def buraco_apos_o_corte(a, corte_ts):
+    """Mensagens da Kapso depois do corte que NÃO estão na caixa (caíram entre a caixa nascer e o webhook ligar)."""
+    na_caixa = set(consulta(f'SELECT source_id FROM messages WHERE inbox_id = {int(a.caixa)} AND source_id IS NOT NULL;'))
+    fora = []
+    with open(cache_de(a.pasta, a.pnid)) as f:
+        for linha in f:
+            m = json.loads(linha)
+            ts = int(m.get('timestamp') or 0)
+            if ts >= corte_ts and m.get('id') not in na_caixa and texto(m) is not None:
+                fora.append(ts)
+    return dict(mensagens=len(fora), de=utc(min(fora)), ate=utc(max(fora))) if fora else dict(mensagens=0)
+
+
 def gravar(a):
     por, pulos, _, _ = ler(a, corte_de(a.corte))
     chaves = sorted(por, key=lambda c: -len(por[c]))
@@ -340,10 +379,7 @@ def gravar(a):
                      pnid=str(int(a.pnid)), corte=utc(corte_de(a.corte)),
                      fim='ROLLBACK' if a.seco else 'COMMIT')
     print(f'{"SECO (ROLLBACK no fim)" if a.seco else "GRAVANDO"}: {len(chaves)} conversa(s), {sum(len(por[c]) for c in chaves)} mensagem(ns) lidas; pulos {dict(pulos)}', flush=True)
-    pg = subprocess.run(['docker', 'ps', '-q', '-f', 'name=chatwoot_postgres'], capture_output=True, text=True).stdout.split()[0]
-    r = subprocess.run(['docker', 'exec', '-i', pg, 'sh', '-c',
-                        'psql -X -q -At -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-chatwoot_production}"'],
-                       input=sql, text=True, capture_output=True)
+    r = psql(sql)
     sys.stdout.write(r.stdout)
     if r.returncode != 0:
         sys.stderr.write(r.stderr[-3000:])
@@ -381,11 +417,14 @@ def main():
     a = p.parse_args()
     if a.unidade:
         u = UNIDADES[a.unidade]
-        for campo in ('pnid', 'conta', 'pasta'):
+        for campo in ('pnid', 'conta', 'caixa', 'pasta'):
             dado = getattr(a, campo)
             if dado is not None and str(dado) != str(u[campo]):
                 sys.exit(f'--{campo} {dado} não bate com --unidade {a.unidade} ({u[campo]})')
             setattr(a, campo, u[campo])
+        a.corte = a.corte or u.get('corte')
+    if not a.corte and a.acao in ('medir', 'gravar') and a.conta and a.caixa:
+        a.corte = corte_da_caixa(a.conta, a.caixa)
     if a.acao == 'gravar' and not (a.pnid and a.pasta and a.conta and a.caixa and a.corte):
         sys.exit('gravar exige --conta --caixa --corte (e --unidade, ou --pnid --pasta)')
     if a.acao in ('baixar', 'medir') and not (a.pnid and a.pasta):
