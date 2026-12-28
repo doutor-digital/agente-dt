@@ -7,13 +7,16 @@
  * A régua: **Quente = prova de que quer marcar**, e não é de outra região.
  *  1. marcou, remarcou, confirmou ou escolheu um horário que a franquia recusou (`sinaisDosPassos`, sem contar a consulta de horários,
  *     que a Sofia faz por conta própria); ou
- *  2. respondeu a uma oferta de horários escolhendo (aceite, hora, dia ou turno); ou
- *  3. pediu para marcar ou perguntou por horário, com as palavras dele; ou
- *  4. perguntou o valor da consulta depois de contar a dor.
- * Em 2, 3 e 4 a fala só conta DEPOIS da 1ª resposta da clínica: a 1ª mensagem é o texto pronto do anúncio (mesma regra do
+ *  2. aceitou um horário que a Sofia ofereceu (`pacienteAceitouHorario`, aceite estrito); ou
+ *  3. perguntou o valor da consulta depois de contar a dor.
+ * Em 2 e 3 a fala só conta DEPOIS da 1ª resposta da clínica: a 1ª mensagem é o texto pronto do anúncio (mesma regra do
  * `preco-depois-da-dor`). Sem prova, o «Quente» vira «Morno» — que segue gerando `LeadSubmitted`. Errar para Morno é o lado barato.
+ *
+ * NÃO existe «pediu para marcar» por texto livre, de propósito (28/12): reprovou duas vezes em revisão por frases que viravam «Quente»
+ * («não sei se quero marcar», «quero marcar, mas…», «queria uma vaga de emprego»). Regra da casa: apagar, não remendar.
  */
 import { pacienteAceitouHorario } from '../agent/explicar-consulta.js';
+import { horariosOferecidos } from '../agent/horario-oferecido.js';
 import { perguntaPrecoDaConsulta } from '../agent/preco-insistido.js';
 import { temQueixaClinica } from '../agent/rajada.js';
 import type { Fala } from '../agent/repeticao.js';
@@ -43,41 +46,8 @@ export type VereditoDaRegua = { quente: true; porque: string } | { quente: false
 
 const limpo = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
-/**
- * Pedido EXPLÍCITO de marcação, só no COMEÇO da oração (depois de cumprimento ou «sim»): é lista do que vale, não do que não vale.
- * Ancorado assim, «não sei se quero marcar», «estou pensando se vou marcar», «quero saber se precisa agendar» e «ver minha agenda»
- * não têm como casar. Sobre texto sem acento. Reprovou de novo por frase em revisão: este caminho sai inteiro (regra de 09/12).
- */
-const ABRE = /^(?:(?:oi|ola|sim|ok|entao|bom dia|boa tarde|boa noite|por favor|eu|ja|isso)[\s!]+)*/;
-const PEDIDOS = [
-  /^(?:quero|queria|qro|gostaria de|desejo) (?:sim )?(?:marcar|agendar)\b/,
-  /^(?:pode|podemos|posso|vamos) (?:me )?(?:marcar|agendar)\b/,
-  /^como (?:faco|fasso|posso) (?:pra |para )?(?:marcar|agendar)\b/,
-  /^(?:marca|marque|agenda|agende) (?:pra|para) mim\b/,
-  /^tem (?:algum |um )?(?:horario|vaga) (?:(?:pra|para) mim\b|(?:(?:na|pra|para) )?(?:hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado)\b)/,
-  /^(?:quero|queria|gostaria de) (?:uma |um )(?:consulta|avaliacao|horario|vaga)\b/,
-];
-/** Botão ou mensagem que é só o verbo: «Agendar», «Marcar consulta». Vale só para a frase inteira. */
-const SO_O_VERBO = /^(?:marcar|agendar)(?: (?:uma |a |um )?(?:consulta|avaliacao|horario))?[\s.!]*$/;
-/** Recusa, dúvida ou adiamento em qualquer parte da frase. */
-const ADIA =
-  /\bnao (?:sei|quero|queria|gostaria|preciso|desejo|pretendo|vou|posso|consigo|tenho como|vai dar|da)\b|\bdepois\b(?! (?:de amanha|das? \d))|\b(?:vou|preciso|tenho que|deixa eu) (?:ver|verificar|pensar|olhar|confirmar)\b|\b(?:pensando|mais (?:pra|para) frente|outro momento|ano que vem)\b/;
-/** Ressalva dentro da própria oração do pedido: «quero marcar se…», «quero marcar não». */
-const RESSALVA = /\b(?:nao|se|talvez|ainda|quando)\b/;
-
-const frases = (s: string): string[] => s.split(/(?<=[.?!])\s+|\n+/).map(limpo).filter(Boolean);
-
-export function pedeParaMarcar(fala: string): boolean {
-  return frases(fala).some(
-    (f) =>
-      !ADIA.test(f) &&
-      (SO_O_VERBO.test(f) ||
-        f.split(/[,;]\s*/).some((oracao) => {
-          const o = oracao.replace(ABRE, '');
-          return !RESSALVA.test(o) && PEDIDOS.some((r) => r.test(o));
-        })),
-  );
-}
+/** «ok, obrigada» é despedida: não escolhe o horário. */
+const SO_AGRADECE = /^(?:(?:ok|okay|beleza|perfeito|ta|certo)[\s,.!]*)*(?:muito )?obrigad[oa][\s,.!]*$/;
 
 /** Outra região: motivo «Outra cidade» registrado, ou a cidade registrada é a de OUTRA clínica da rede. Cidade vizinha sem clínica NÃO veta. */
 export function foraDaRegiao(slug: string, passos: PassoDaRegua[]): string | null {
@@ -117,6 +87,8 @@ export function avaliarQuente(slug: string, turnos: TurnoDaRegua[]): VereditoDaR
   const doAnuncio = limpo(turnos[0]?.falas[0] ?? '');
   const historico: Fala[] = [];
   let contouADor = false;
+  // só há o que aceitar se a última resposta trouxe horário de verdade (botão «Sim | Não» não é oferta)
+  let temOferta = false;
   for (let i = 0; i < turnos.length; i++) {
     const t = turnos[i]!;
     for (const texto of t.falas) historico.push({ papel: 'paciente', texto });
@@ -124,14 +96,16 @@ export function avaliarQuente(slug: string, turnos: TurnoDaRegua[]): VereditoDaR
     const dele = primeira >= 0 && i > primeira ? t.falas.filter((f) => limpo(f) !== doAnuncio) : [];
     if (dele.length) {
       // só o aceite ESTRITO: dia, turno ou hora soltos («amanhã te respondo», «faz 2 horas que dói») não escolhem nada
-      if (pacienteAceitouHorario(historico, t.quando)) {
+      if (temOferta && !SO_AGRADECE.test(limpo(dele.join(' '))) && pacienteAceitouHorario(historico, t.quando)) {
         return { quente: true, porque: 'escolheu entre os horários oferecidos' };
       }
-      if (dele.some(pedeParaMarcar)) return { quente: true, porque: 'pediu para marcar' };
       contouADor ||= dele.some((f) => f.split('\n').some(temQueixaClinica));
       if (contouADor && dele.some(perguntaPrecoDaConsulta)) return { quente: true, porque: 'perguntou o valor depois de contar a dor' };
     }
-    if (t.resposta) historico.push({ papel: 'ia', texto: t.resposta });
+    if (t.resposta) {
+      historico.push({ papel: 'ia', texto: t.resposta });
+      temOferta = horariosOferecidos(t.resposta, t.quando).length > 0;
+    }
   }
-  return { quente: false, porque: 'sem pedido de horário, escolha de horário nem pergunta de valor depois da dor' };
+  return { quente: false, porque: 'sem horário aceito nem pergunta de valor depois da dor' };
 }

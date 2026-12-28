@@ -2,8 +2,8 @@
  * A régua do «Quente» (`regua-quente.ts`) ligada ao banco e ao Kommo. Chave `regua-quente` por unidade, nasce DESLIGADA; «seco» só anota.
  *
  * São duas portas: a escrita do modelo (`aplicarReguaNaEscrita`, chamada por `gravarCampoDaRegra`) e o fim do turno
- * (`subirQuemProvouDepois`): quem a régua segurou em «Morno» e depois pediu horário sobe a «Quente» sem depender de o modelo chamar a ferramenta
- * de novo (medido em 14 dias: sem isto, só 32 de 180 «Quente» passariam; com isto, 72). Sobe UMA vez e nunca desce ninguém.
+ * (`subirQuemProvouDepois`): quem a régua segurou em «Morno» e depois aceitou horário (ou perguntou o valor após a dor) sobe a «Quente» sem depender de o modelo chamar a ferramenta
+ * de novo (medido em 14 dias: sem isto, bem menos «Quente» passariam). Sobe UMA vez e nunca desce ninguém.
  */
 import type { LeadFieldRule, Unit } from '@prisma/client';
 import { coergirValor } from '../agent/captura-unificada.js';
@@ -45,6 +45,7 @@ function falasDaEntrada(input: unknown): unknown[] {
 
 const TRANSCRICAO = /^Áudio (\d+\/\d+ )?transcrito/;
 const AGRUPADA = '__coalesced_into__:';
+const SEGURADA = '⏭ Resposta segurada';
 
 export function montarTurnos(linhas: LinhaDeTrace[], tz: string): TurnoDaRegua[] {
   const dois = (n: number) => String(n).padStart(2, '0');
@@ -61,7 +62,8 @@ export function montarTurnos(linhas: LinhaDeTrace[], tz: string): TurnoDaRegua[]
     const turno: TurnoDaRegua = {
       falas,
       // `__paused__`, `__out_of_hours__`…: marcador, não é a Sofia falando
-      resposta: decisao && !decisao.startsWith('__') ? decisao : null,
+      // resposta segurada não chegou ao paciente: não é oferta
+      resposta: decisao && !decisao.startsWith('__') && !l.steps.some((s) => s.title.startsWith(SEGURADA)) ? decisao : null,
       passos: l.steps.map((s) => {
         const v = carga(s.payload).value;
         return { kind: s.kind, title: s.title, valor: typeof v === 'string' ? v : null };
@@ -88,7 +90,7 @@ async function carregarTurnos(unit: Unit, leadId: number): Promise<TurnoDaRegua[
       createdAt: true,
       steps: {
         where: {
-          OR: [...PREFIXOS_DE_PASSO, 'Decisão: registra_cidade', 'Decisão: registra_motivo_perda', 'Áudio ', 'Régua do Quente:'].map((p) => ({
+          OR: [...PREFIXOS_DE_PASSO, 'Decisão: registra_cidade', 'Decisão: registra_motivo_perda', 'Áudio ', SEGURADA, 'Régua do Quente:'].map((p) => ({
             title: { startsWith: p },
           })),
         },

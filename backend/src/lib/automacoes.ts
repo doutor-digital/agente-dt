@@ -2850,9 +2850,9 @@ export const AUTOMACOES: readonly Automacao[] = [
     nome: 'Lead só é «Quente» com prova de que quer marcar',
     resumo: 'A Sofia marca «Quente», o sistema confere a conversa e, sem prova de que o paciente quer marcar, grava «Morno».',
     oQueFaz:
-      '«Quente» vira QualifiedLead na Meta. O código (sem modelo) exige: marcou ou aceitou horário, pediu para marcar, ou perguntou o valor depois de contar a dor; e não ser de outra região. O texto do anúncio não conta. Sem prova grava «Morno» (segue gerando LeadSubmitted) e sobe depois se a prova aparecer. Só no Kommo.',
+      '«Quente» vira QualifiedLead na Meta. O código (sem modelo) exige: marcou ou aceitou horário, ou perguntou o valor depois de contar a dor; e não ser de outra região. O texto do anúncio não conta. Sem prova grava «Morno» (segue gerando LeadSubmitted) e sobe depois se a prova aparecer. Só no Kommo.',
     pegadinha:
-      'Medido em 14–28/12: de 180 «Quente», ficam 66; o QualifiedLead cai junto. Reconhece a fala por padrão de texto. Nunca desce quem já está Quente. No «só no papel» só anota o passo «SECO».',
+      'Medido em 14–28/12: de 180 «Quente», ficam 62; o QualifiedLead cai junto. Reconhece a fala por padrão de texto. Nunca desce quem já está Quente. No «só no papel» só anota o passo «SECO».',
     risco: 'escreve-campo',
     temSeco: true,
     exigeSecoAntes: true,

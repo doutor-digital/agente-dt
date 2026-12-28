@@ -36,6 +36,8 @@ const kommo = {
   setLeadCustomFieldValue: async (...a: unknown[]) => void gravado.push(a[3]),
 } as never;
 const recorder = { step: async (s: { title: string }) => void passos.push(s.title) } as never;
+// a prova: perguntou o valor depois de contar a dor
+const PROVA = [trace('dói a lombar', 'Entendi.'), trace('Qual o valor da consulta?', null)];
 const escrever = () => aplicarReguaNaEscrita({ unit, rule, value: 'Quente', leadId: 1, kommo, recorder });
 
 beforeEach(() => {
@@ -89,6 +91,11 @@ test('falha ao ler a conversa: vale o do modelo', async () => {
   assert.deepEqual(await escrever(), { acao: 'gravar', valor: 'Quente' });
 });
 
+test('resposta segurada não conta como oferta', () => {
+  const [t] = montarTurnos([{ input: { message: 'oi' }, iaDecision: 'Tenho amanhã às 9h.', createdAt: new Date(), steps: [{ kind: 'THINKING', title: '⏭ Resposta segurada — outra mensagem', payload: null }] }], 'America/Sao_Paulo');
+  assert.equal(t!.resposta, null);
+});
+
 test('rajada, marcador de pausa, áudio em sequência e salesbot', () => {
   const t = montarTurnos(
     [
@@ -102,8 +109,8 @@ test('rajada, marcador de pausa, áudio em sequência e salesbot', () => {
   assert.deepEqual(t.map((x) => x.resposta), ['Tenho amanhã às 9h.', null, null]);
 });
 
-test('quem foi segurado e depois pede para marcar sobe uma vez', async () => {
-  linhas = [trace('anúncio', 'Onde dói?', [`${PASSO_SEGUROU} (x)`]), trace('quero marcar', null)];
+test('quem foi segurado e depois dá a prova sobe uma vez', async () => {
+  linhas = [trace('anúncio', 'Onde dói?', [`${PASSO_SEGUROU} (x)`]), ...PROVA];
   cartao = 'Morno';
   assert.equal(await subirQuemProvouDepois({ unit, leadId: 1, kommo, recorder }), true);
   assert.deepEqual(gravado, ['Quente']);
@@ -112,10 +119,10 @@ test('quem foi segurado e depois pede para marcar sobe uma vez', async () => {
 });
 
 test('não sobe quem a equipe pôs em Frio nem quem a régua nunca segurou', async () => {
-  linhas = [trace('anúncio', 'Onde dói?', [`${PASSO_SEGUROU} (x)`]), trace('quero marcar', null)];
+  linhas = [trace('anúncio', 'Onde dói?', [`${PASSO_SEGUROU} (x)`]), ...PROVA];
   cartao = 'Frio';
   assert.equal(await subirQuemProvouDepois({ unit, leadId: 1, kommo, recorder }), false);
   cartao = 'Morno';
-  linhas = [trace('anúncio', 'Onde dói?'), trace('quero marcar', null)];
+  linhas = [trace('anúncio', 'Onde dói?'), ...PROVA];
   assert.equal(await subirQuemProvouDepois({ unit, leadId: 1, kommo, recorder }), false);
 });
