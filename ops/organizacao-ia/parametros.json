@@ -4,7 +4,7 @@
     "parametros_confirmados": "true só depois que a Dra. Luana respondeu. Enquanto for false a automação NÃO roda (nem em seco).",
     "cidades": "cidades da região atendida (para o Quente). Lista vazia = ninguém é Quente.",
     "dores_extras": "dores além de coluna/hérnia/ciático que contam (ex.: joelho, ombro, quadril, fibromialgia). Vazia = só coluna.",
-    "horas_nao_interagiu": "horas depois da 1ª mensagem, sem o paciente dizer nada além do anúncio, para PERDIDO «Não interagiu».",
+    "horas_nao_interagiu": "horas desde a última mensagem do paciente (ou a 1ª da clínica, se ele nunca escreveu), sem ele dizer nada além do anúncio, para PERDIDO «Não interagiu».",
     "dias_nao_deu_continuidade": "dias parado, de quem conversou, para PERDIDO «Não deu continuidade».",
     "horas_encerrado": "horas de silêncio antes de fechar por «sem dinheiro» ou «só plano de saúde».",
     "dias_retomar_padrao": "dias até «Retomar em» quando o paciente não deu data.",

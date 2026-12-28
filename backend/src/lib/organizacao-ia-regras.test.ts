@@ -585,3 +585,29 @@ test('quem avaliou e já tem «Retomar em» posto por alguém: não sobrescrevo 
   const p = organizar(falas, { situacao: 'volta_com_data', data_para_voltar: '2027-01-05', trecho_situacao: 'volto a falar dia 05/01' }, { etapa: 'COMPARECEU', etapaNome: 'COMPARECEU', retomarEmEpoch: AGORA + 86_400 });
   assert.equal(etapa(p), undefined);
 });
+
+// ── o relógio do «Não interagiu» é o do paciente (2ª revisão do sênior) ─────────────────────────────────────
+
+const MODELO_DA_CLINICA = fala('EQUIPE', 'Olá! A Clínica Doutor Hérnia de Salto está com avaliação especial este mês. Quer saber mais?', hora(48));
+
+test('a clínica falou primeiro (modelo há 2 dias) e o paciente respondeu há 40 min: nada de Frio nem de PERDIDO', () => {
+  const p = organizar([MODELO_DA_CLINICA, fala('PACIENTE', 'Oi, tenho interesse', min(40)), fala('SOFIA', 'Olá! Me chamo Sofia. Com quem eu falo?', min(39))], {});
+  assert.deepEqual(p.mudancas, []);
+});
+
+test('contato que volta: o anúncio foi há dias, mas o paciente escreveu há 40 min: o prazo recomeça', () => {
+  const p = organizar([fala('PACIENTE', AD, hora(24 * 20)), MODELO_DA_CLINICA, fala('PACIENTE', 'Oi', min(40)), fala('SOFIA', 'Olá! Tudo bem?', min(39))], {});
+  assert.deepEqual(p.mudancas, []);
+});
+
+test('paciente que nunca respondeu a um modelo: nada antes do prazo; Frio + PERDIDO «Não interagiu» depois', () => {
+  assert.deepEqual(organizar([{ ...MODELO_DA_CLINICA, em: hora(20) }], {}).mudancas, []);
+  const p = organizar([MODELO_DA_CLINICA], {});
+  assert.equal(etapa(p)?.motivoDePerda, 'Não interagiu');
+  assert.equal(campo(p, 'qualificacao')?.depois, 'Frio');
+  assert.deepEqual(organizar([], {}).mudancas, [], 'sem mensagem nenhuma não há o que decidir');
+});
+
+test('controle: veio do anúncio há 40 min: sem mudança', () => {
+  assert.deepEqual(organizar([fala('PACIENTE', AD, min(40)), fala('SOFIA', 'Olá! Com quem eu falo?', min(39))], {}).mudancas, []);
+});

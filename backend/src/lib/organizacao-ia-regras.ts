@@ -20,7 +20,7 @@
  *   - vai pensar / se organizar / ver com a família, ou deu data → EM ESPERA + «Retomar em» (a data dita; senão +N dias);
  *   - sem dinheiro: «vou me organizar» → EM ESPERA «Financeiro agora não»; encerrou → PERDIDO «Sem condições financeira»;
  *   - só aceita plano de saúde → Frio + PERDIDO «Plano de Saúde»;
- *   - nunca disse nada além do anúncio, 24 h depois da 1ª mensagem → PERDIDO «Não interagiu»;
+ *   - nunca disse nada além do anúncio, 24 h depois da última fala dele (ou da 1ª da clínica, se nunca escreveu) → PERDIDO «Não interagiu»;
  *   - conversou e parou há N dias → PERDIDO «Não deu continuidade ao atendimento» (esfria para Frio junto);
  *   - avaliou e não fechou: «decidindo agora» → EM NEGOCIAÇÃO; deu data → EM ESPERA + «Retomar em».
  *   AGENDADO, NÃO COMPARECEU, GANHO e TRATAMENTO são do CRM/franquia: nunca são tocados. Todo PERDIDO leva NO_FOLLOW_UP (régua de
@@ -134,6 +134,12 @@ export interface ResumoDaConversa {
 }
 
 const maisNova = (a: FalaDaConversa | null, f: FalaDaConversa) => (!a || (f.em as number) >= (a.em as number) ? f : a);
+
+/**
+ * O relógio de quem não disse nada: a fala mais recente do PACIENTE (quem acabou de escrever não «não interagiu», mesmo que a clínica
+ * tenha mandado um modelo dias antes ou o anúncio seja antigo). Quem nunca falou: a 1ª mensagem da clínica.
+ */
+const inicioDoPrazo = (c: ResumoDaConversa): number | null => c.ultimaDoPacienteEm ?? c.primeiraEm;
 
 export function resumirConversa(falas: readonly FalaDaConversa[]): ResumoDaConversa {
   const doPaciente = falas.filter((f) => f.autor === 'PACIENTE');
@@ -383,7 +389,7 @@ export function montarPlano(e: EntradaDoPlano): Plano {
   if (cartao.etiquetaQueSegura) return sem(`etiqueta ${cartao.etiquetaQueSegura}: cartão já tratado`);
   if (fatos.situacao === 'ja_em_tratamento') return sem('já é paciente em tratamento: quem cuida é a equipe e o `ja-e-paciente`');
   if (fatos.situacao === 'curriculo') return sem('currículo: não é paciente');
-  if (conversa.falasDoPaciente === 0) return sem('o paciente não escreveu nada');
+  if (conversa.falasDoPaciente === 0 && !conversa.clinicaFalou) return sem('não há mensagem na conversa');
 
   const avancou = cartao.etapa === 'AGENDADO' || cartao.temConsultaMarcada;
   const temp = classificarTemperatura(config, fatos, conversa, cartao.cidade, avancou);
@@ -411,8 +417,8 @@ export function montarPlano(e: EntradaDoPlano): Plano {
   } else if (!VAZIO(atual) && !VAZIO(meu) && atual !== meu) {
     // alguém (SDR, Sofia, outro robô) mudou DEPOIS de mim: a decisão dele vale (dois escritores no mesmo campo = regravação eterna)
     pulos.push({ oQue: 'qualificacao', porque: `alguém mudou para «${atual}» depois que eu gravei «${meu}»: respeito` });
-  } else if (temp.semResposta && (conversa.primeiraEm === null || e.cal.agora - conversa.primeiraEm < config.horasNaoInteragiu * 3600)) {
-    pulos.push({ oQue: 'qualificacao', porque: `ainda sem resposta do paciente: só vira Frio ${config.horasNaoInteragiu} h depois da 1ª mensagem` });
+  } else if (temp.semResposta && e.cal.agora - (inicioDoPrazo(conversa) ?? e.cal.agora) < config.horasNaoInteragiu * 3600) {
+    pulos.push({ oQue: 'qualificacao', porque: `ainda sem resposta do paciente: só vira Frio ${config.horasNaoInteragiu} h depois da última mensagem dele (ou da 1ª da clínica, se nunca escreveu)` });
   } else if (VAZIO(atual)) {
     escreveQ(null, temp.porque);
   } else if (atual === temp.temperatura) {
@@ -522,14 +528,14 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
   // outras situações que fecham a conversa (outra cidade, sem interesse, engano…) são da `perda-ia`, que tem as travas dela
   if (FRIO_POR_SITUACAO.has(fatos.situacao)) return null;
 
-  // 5a. nunca disse nada além do anúncio, N h depois da 1ª mensagem → «Não interagiu»
+  // 5a. nunca disse nada além do anúncio, N h depois da última mensagem dele (ou da 1ª da clínica) → «Não interagiu»
   if (conversa.falasSubstantivas === 0) {
     if (config.exigeRespostaDaClinica && !conversa.clinicaFalou) return nao('o paciente escreveu e NINGUÉM da clínica respondeu: isto é fila de atendimento, não «não interagiu»');
-    const horas = horasDesde(conversa.primeiraEm);
+    const horas = horasDesde(inicioDoPrazo(conversa));
     if (horas === null) return nao('sem hora nas mensagens: não dá para contar as horas');
-    if (horas < config.horasNaoInteragiu) return nao(`a 1ª mensagem foi há ${Math.floor(horas)} h: «não interagiu» só depois de ${config.horasNaoInteragiu} h`);
+    if (horas < config.horasNaoInteragiu) return nao(`o prazo começou há ${Math.floor(horas)} h: «não interagiu» só depois de ${config.horasNaoInteragiu} h`);
     if (conversa.ultimaFoiDoPaciente) return nao('o paciente falou por último e ninguém respondeu: a clínica está devendo a resposta');
-    return perder(config.motivos.naoInteragiu, `não disse nada além do anúncio, ${Math.floor(horas)} h depois da 1ª mensagem`);
+    return perder(config.motivos.naoInteragiu, `não disse nada além do anúncio, há ${Math.floor(horas)} h sem resposta`);
   }
 
   // 5b. conversou e parou há N dias → «Não deu continuidade ao atendimento» (esfria junto; Quente nunca)

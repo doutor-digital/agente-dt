@@ -700,3 +700,22 @@ test('a varredura final alcança o estoque inteiro: quem já foi lido e não mud
   }
   assert.equal(new Set(m.leituras).size, total);
 });
+
+test('com `rebaixa_quente` ligado, DESCER de Quente continua dentro do teto de 2 gravações', async () => {
+  m.estado = 'ligado';
+  const t = 'Tenho dor lombar há 2 anos';
+  const u = unidade('doutor-hernia-salto', { pipelineIntents: { organizacao_ia: { rebaixa_quente: true } } as never });
+  const gravou = (h: number): Registro => ({
+    unitId: u.id, kommoLeadId: 1, modo: 'ligado', rodada: 'durante', criadoEm: new Date(AGORA.getTime() - h * 3_600_000), ultimaMsgId: 'x', ultimaMsgEm: new Date(hora(9) * 1000), etapaAntes: 'EM QUALIFICAÇÃO', etapaDepois: null,
+    resultado: 'aplicou', motivoPulo: null, fatos: null, plano: { mudancas: [{ tipo: 'campo', campo: 'qualificacao', antes: null, depois: 'Quente', porque: 'x' }], pulos: [], temperatura: null }, aplicado: { feito: ['qualificacao'], falhou: [] }, modelo: null, tokensEntrada: null, tokensSaida: null, custoUsd: null, duracaoMs: null,
+  });
+  const roda = async (registros: Registro[]) => {
+    m.registros = registros;
+    m.escritas = [];
+    poeLead(1, [fala('PACIENTE', AD, hora(3)), fala('PACIENTE', t, hora(2))], { dor_tratada: 'sim', trecho_dor: t }, { campos: { 1: 'Quente' } });
+    await rodarUnidade(u, 'durante', deps());
+    return m.escritas.some((e) => /"field_id":1,/.test(e));
+  };
+  assert.equal(await roda([]), true, 'com a chave, desce');
+  assert.equal(await roda([gravou(5), gravou(8)]), false, 'com 2 gravações nas 24 h, o teto segura');
+});
