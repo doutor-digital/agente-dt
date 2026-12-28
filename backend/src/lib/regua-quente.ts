@@ -35,6 +35,8 @@ export interface TurnoDaRegua {
   /** O que a Sofia respondeu; null no turno em andamento. */
   resposta: string | null;
   passos: PassoDaRegua[];
+  /** A Sofia não atendeu este turno (pausada, equipe na conversa, fora do horário): o que ele disse não responde à oferta dela. */
+  semSofia?: boolean;
   /** «AAAA-MM-DDTHH:mm» local, para ler «amanhã às 10h» da oferta. */
   quando: string;
 }
@@ -85,6 +87,8 @@ export function avaliarQuente(slug: string, turnos: TurnoDaRegua[]): VereditoDaR
   let temOferta = false;
   for (const t of turnos) {
     for (const texto of t.falas) historico.push({ papel: 'paciente', texto });
+    // um «sim» dito à equipe não aceita a oferta antiga da Sofia
+    if (t.semSofia) temOferta = false;
     // só o aceite ESTRITO: dia, turno ou hora soltos («amanhã te respondo», «faz 2 horas que dói») não escolhem nada
     if (temOferta && t.falas.length && !SO_AGRADECE.test(limpo(t.falas.join(' '))) && pacienteAceitouHorario(historico, t.quando)) {
       return { quente: true, porque: 'escolheu entre os horários oferecidos' };

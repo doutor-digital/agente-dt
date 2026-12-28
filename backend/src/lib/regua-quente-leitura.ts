@@ -67,6 +67,7 @@ export function montarTurnos(linhas: LinhaDeTrace[], tz: string): TurnoDaRegua[]
       falas,
       // `__paused__`, `__out_of_hours__`…: marcador, não é a Sofia falando
       // resposta segurada não chegou ao paciente: não é oferta
+      semSofia: !!decisao?.startsWith('__') && !decisao.startsWith(AGRUPADA),
       resposta: decisao && !decisao.startsWith('__') && !l.steps.some((s) => s.title.startsWith(SEGURADA)) ? decisao : null,
       passos: l.steps.map((s) => {
         const v = carga(s.payload).value;
@@ -160,16 +161,18 @@ export async function aplicarReguaNaEscrita(a: {
     if (estado === 'seco') await a.recorder.step({ kind: 'THINKING', title: `${PASSO_SECO_ACEITA} (${prova})`, payload: { leadId: a.leadId } });
     return passa;
   }
-  if (estado === 'seco') {
-    await a.recorder.step({ kind: 'THINKING', title: `${PASSO_SECO_SEGURA} (${v.porque})`, payload: { leadId: a.leadId } });
-    return passa;
-  }
   let atual: string;
   try {
     atual = valorNoCartao(await a.kommo.getLead(a.leadId), a.rule.kommoFieldId);
   } catch (err) {
+    if (estado === 'seco') return passa;
     logger.warn({ err: String(err), leadId: a.leadId }, `${ID_REGUA_QUENTE}: não li o cartão — nada gravado`);
     return { acao: 'nao-gravar', porque: 'não consegui ler o cartão' };
+  }
+  if (estado === 'seco') {
+    // cartão que já está Quente a régua ligada não mudaria: não conta como segurado na medição
+    if (!/^\s*quente/i.test(atual)) await a.recorder.step({ kind: 'THINKING', title: `${PASSO_SECO_SEGURA} (${v.porque})`, payload: { leadId: a.leadId } });
+    return passa;
   }
   if (/^\s*quente/i.test(atual)) return { acao: 'nao-gravar', porque: 'o cartão já está Quente' };
   await a.recorder.step({ kind: 'THINKING', title: `${PASSO_SEGUROU} (${v.porque})`, payload: { leadId: a.leadId, pedido: a.value } });

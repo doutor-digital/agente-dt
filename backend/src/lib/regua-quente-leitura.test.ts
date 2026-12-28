@@ -4,6 +4,7 @@ import type { LeadFieldRule, Unit } from '@prisma/client';
 import { _semearParaTeste } from './automacoes-estado.js';
 import { _limparTurnosParaTeste, registrarMarcacaoDaIa } from './marcacao-da-ia-no-turno.js';
 import { prisma } from './prisma.js';
+import { avaliarQuente } from './regua-quente.js';
 import { aplicarReguaNaEscrita, montarTurnos, PASSO_SECO_ACEITA, PASSO_SECO_SEGURA, PASSO_SEGUROU, PASSO_SUBIU, subirQuemProvouDepois } from './regua-quente-leitura.js';
 
 const unit = { id: 'u1', slug: 'doutor-hernia-salto' } as Unit;
@@ -94,6 +95,22 @@ test('modo seco anota também o aceite, com a prova', async () => {
   linhas = PROVA;
   assert.deepEqual(await escrever(), { acao: 'gravar', valor: 'Quente' });
   assert.deepEqual(passos, [`${PASSO_SECO_ACEITA} (escolheu entre os horários oferecidos)`]);
+});
+
+test('«sim» dito à equipe (IA pausada) não aceita a oferta antiga da Sofia', () => {
+  const base = { createdAt: new Date('2026-12-28T13:00:00Z'), steps: [] };
+  const oferta = { ...base, input: { message: 'lombar' }, iaDecision: 'Tenho amanhã às 9h. Posso reservar pra você?' };
+  const sim = { ...base, input: { message: 'sim' } };
+  const com = (iaDecision: string | null) => avaliarQuente(unit.slug, montarTurnos([oferta, { ...sim, iaDecision }], 'America/Sao_Paulo')).quente;
+  assert.equal(com(null), true);
+  assert.equal(com('__paused__'), false);
+});
+
+test('modo seco não conta como segurado quem já está Quente', async () => {
+  _semearParaTeste([{ slug: unit.slug, automacao: 'regua-quente', estado: 'seco' }]);
+  cartao = 'Quente';
+  assert.deepEqual(await escrever(), { acao: 'gravar', valor: 'Quente' });
+  assert.deepEqual(passos, []);
 });
 
 test('quem nunca foi segurado sai na consulta curta, sem ler o histórico', async () => {
