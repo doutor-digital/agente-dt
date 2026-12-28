@@ -118,8 +118,8 @@ def ler(direcao):
         msgs += d.get('data') or []
         pg = d.get('paging') or {}
         cur = (pg.get('cursors') or {}).get('after')
-        # o histórico que o sync ainda despeja tem data velha: só a mensagem de API (cloud_api) anterior a T0-24h encerra a leitura
-        if not pg.get('next') or not cur or any(m['kapso'].get('origin') == 'cloud_api' and int(m['timestamp']) < t0 - 86400 for m in d['data']):
+        # a Kapso devolve da data mais nova para a mais velha (conferido em 28/12 em 111 mil mensagens): página inteira antes de T0-24h = acabou
+        if not pg.get('next') or not cur or all(int(m['timestamp']) < t0 - 86400 for m in d.get('data') or []):
             return msgs, True
         depois = '&after=' + cur
         time.sleep(0.25)

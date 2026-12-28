@@ -26,7 +26,7 @@ Regras (ver README.md):
 - Contato: reaproveita o da conversa viva (source_id na caixa) ou o da conta pelo telefone (com e sem o 9); só cria se não houver.
 - Mídia vira texto: «[áudio]», «[imagem] legenda», «[documento: nome]»… (arquivo não é baixado). Reação é pulada.
 """
-import argparse, csv, io, json, os, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, csv, http.client, io, json, os, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
@@ -61,7 +61,7 @@ def baixar(a):
             try:
                 with urllib.request.urlopen(urllib.request.Request(url, headers={'X-API-Key': chave}), timeout=60) as r:
                     d = json.load(r)
-            except (urllib.error.URLError, TimeoutError) as e:
+            except (OSError, http.client.HTTPException, ValueError) as e:  # rede caída no meio ou resposta cortada
                 falhas += 1
                 print(f'falha na página {pagina}: {getattr(e, "code", "")} {type(e).__name__}', flush=True)
                 if falhas > 5:
@@ -140,10 +140,25 @@ def texto(m):
     return cont or f'[{tipo or "mensagem"}]'
 
 
+def de_quem(m):
+    """(telefone como a Kapso entrega, BSUID) da outra ponta da mensagem."""
+    k = m.get('kapso') or {}
+    entrada = k.get('direction') == 'inbound'
+    tel = ''.join(c for c in (k.get('phone_number') or (m.get('from') if entrada else m.get('to')) or '') if c.isdigit())
+    return tel, (m.get('from_user_id') if entrada else m.get('to_user_id')) or ''
+
+
 def ler(a, corte_ts):
     """Mensagens antes do corte, agrupadas por chave (telefone; sem telefone, o BSUID)."""
     por, pulos, tipos, origens = defaultdict(list), Counter(), Counter(), Counter()
     vistos = set()
+    fone_do_bsuid = {}  # a mesma pessoa vem ora com telefone, ora só com o BSUID: sem isto viraria duas conversas
+    with open(cache_de(a.pasta, a.pnid)) as f:
+        for linha in f:
+            m = json.loads(linha)
+            tel, bsuid = de_quem(m)
+            if tel and bsuid:
+                fone_do_bsuid[bsuid] = tel
     with open(cache_de(a.pasta, a.pnid)) as f:
         for linha in f:
             m = json.loads(linha)
@@ -158,9 +173,9 @@ def ler(a, corte_ts):
                 pulos['depois_do_corte' if ts else 'sem_data'] += 1
                 continue
             entrada = k.get('direction') == 'inbound'
-            tel = ''.join(c for c in (k.get('phone_number') or (m.get('from') if entrada else m.get('to')) or '') if c.isdigit())
-            tel = min(variantes(tel), key=len)  # forma canônica (sem o 9): o mesmo celular nunca vira duas conversas
-            bsuid = (m.get('from_user_id') if entrada else m.get('to_user_id')) or ''
+            bruto, bsuid = de_quem(m)
+            bruto = bruto or fone_do_bsuid.get(bsuid, '')
+            tel = min(variantes(bruto), key=len)  # forma canônica (sem o 9): o mesmo celular nunca vira duas conversas
             chave = tel or bsuid
             if not chave:
                 pulos['sem_contato'] += 1
@@ -174,12 +189,13 @@ def ler(a, corte_ts):
                 continue
             origens[k.get('origin') or '?'] += 1
             por[chave].append(dict(wamid=wamid, tel=tel, bsuid=bsuid, nome=(k.get('contact_name') or '').strip(),
-                                   entrada=entrada, texto=t, ts=ts, origem=k.get('origin') or ''))
+                                   entrada=entrada, texto=t, ts=ts, origem=k.get('origin') or '',
+                                   fone=bruto if entrada else '', falhou=k.get('status') == 'failed'))
     return por, pulos, tipos, origens
 
 
 def corte_de(iso):
-    return int(datetime.fromisoformat(iso).timestamp())
+    return int(datetime.fromisoformat(iso.replace('Z', '+00:00')).timestamp())
 
 
 def utc(ts):
@@ -204,7 +220,7 @@ def medir(a):
 SQL = r"""
 \set ON_ERROR_STOP on
 BEGIN;
-CREATE TEMP TABLE kh (wamid text, chave text, v1 text, v2 text, bsuid text, nome text, entrada boolean, conteudo text, em timestamp, origem text) ON COMMIT DROP;
+CREATE TEMP TABLE kh (wamid text, chave text, v1 text, v2 text, bsuid text, nome text, entrada boolean, conteudo text, em timestamp, origem text, fone text, falhou boolean) ON COMMIT DROP;
 COPY kh FROM STDIN WITH (FORMAT csv);
 {dados}\.
 -- travas: a caixa tem de ser desta conta e deste número, e não pode ter conversa mais velha que o corte
@@ -227,7 +243,7 @@ $travas$;
 -- idempotência: wamid que já está na caixa (de rodada anterior OU da caixa viva) não entra de novo
 DELETE FROM kh WHERE EXISTS (SELECT 1 FROM messages m WHERE m.inbox_id = {caixa} AND m.source_id = kh.wamid);
 CREATE TEMP TABLE kc ON COMMIT DROP AS
-  SELECT chave, max(v1) v1, max(v2) v2, max(bsuid) bsuid, max(nome) nome, min(em) primeira, max(em) ultima, count(*) n,
+  SELECT chave, max(fone) fone, max(v1) v1, max(v2) v2, max(bsuid) bsuid, max(nome) nome, min(em) primeira, max(em) ultima, count(*) n,
          NULL::bigint contact_id, NULL::bigint ci_id, NULL::bigint conv_id, false contato_novo, false conversa_nova
   FROM kh GROUP BY chave;
 -- contact_inbox do histórico (rodada anterior)
@@ -245,7 +261,7 @@ WITH ins AS (
   SELECT CASE WHEN kc.nome <> '' AND kc.nome !~ '^[0-9+ ]+$' THEN kc.nome
               WHEN kc.v1 <> '' THEN '+' || kc.v1
               ELSE 'WhatsApp sem número (' || right(kc.chave, 4) || ')' END,
-         NULLIF('+' || kc.v1, '+'), {conta}, now(), now(),
+         NULLIF('+' || COALESCE(NULLIF(kc.fone, ''), kc.v1), '+'), {conta}, now(), now(),
          jsonb_build_object('importado', '{marca}', 'kapso_hist_chave', kc.chave), '{{}}'::jsonb, 1, kc.ultima
   FROM kc WHERE kc.contact_id IS NULL
   RETURNING id, additional_attributes->>'kapso_hist_chave' AS chave)
@@ -275,7 +291,8 @@ UPDATE kc SET conv_id = ins.id, conversa_nova = true FROM ins WHERE ins.chave = 
 DO $ordem$
 BEGIN
   IF EXISTS (SELECT 1 FROM kh JOIN kc USING (chave) WHERE NOT kc.conversa_nova
-             AND kh.em < (SELECT max(m.created_at) FROM messages m WHERE m.conversation_id = kc.conv_id)) THEN
+             AND kh.em < (SELECT max(m.created_at) FROM messages m WHERE m.conversation_id = kc.conv_id
+                          AND m.additional_attributes->>'importado' = '{marca}')) THEN
     RAISE EXCEPTION 'TRAVA: chegaram mensagens mais antigas que as já importadas (o sync não tinha terminado). Rode desfazer-sql e depois gravar de novo';
   END IF;
 END
@@ -293,7 +310,7 @@ INSERT INTO taggings (tag_id, taggable_type, taggable_id, context, created_at)
   SELECT t.id, 'Conversation', kc.conv_id, 'labels', now() FROM kc, tags t WHERE t.name = 'historico' AND kc.conversa_nova;
 INSERT INTO messages (content, account_id, inbox_id, conversation_id, message_type, created_at, updated_at, private, status, source_id,
                       content_type, content_attributes, sender_type, sender_id, additional_attributes)
-  SELECT kh.conteudo, {conta}, {caixa}, kc.conv_id, CASE WHEN kh.entrada THEN 0 ELSE 1 END, kh.em, kh.em, false, 0, kh.wamid,
+  SELECT kh.conteudo, {conta}, {caixa}, kc.conv_id, CASE WHEN kh.entrada THEN 0 ELSE 1 END, kh.em, kh.em, false, CASE WHEN kh.falhou THEN 3 ELSE 0 END, kh.wamid,
          0, to_json(json_build_object('importado', '{marca}')::text), CASE WHEN kh.entrada THEN 'Contact' END, CASE WHEN kh.entrada THEN kc.contact_id END,
          jsonb_build_object('importado', '{marca}', 'kapso_origem', kh.origem)
   FROM kh JOIN kc USING (chave) ORDER BY kh.em, kh.wamid;
@@ -318,7 +335,7 @@ def gravar(a):
             conteudo = m['texto'].replace('\r\n', '\n')
             if conteudo == '\\.' or '\n\\.\n' in f'\n{conteudo}\n':
                 conteudo = conteudo.replace('\\.', '\\ .')
-            w.writerow([m['wamid'], c, v1, v2, m['bsuid'], m['nome'], 't' if m['entrada'] else 'f', conteudo, utc(m['ts']), m['origem']])
+            w.writerow([m['wamid'], c, v1, v2, m['bsuid'], m['nome'], 't' if m['entrada'] else 'f', conteudo, utc(m['ts']), m['origem'], m['fone'], 't' if m['falhou'] else 'f'])
     sql = SQL.format(dados=buf.getvalue(), conta=int(a.conta), caixa=int(a.caixa), marca=a.marca.replace("'", ''),
                      pnid=str(int(a.pnid)), corte=utc(corte_de(a.corte)),
                      fim='ROLLBACK' if a.seco else 'COMMIT')
@@ -339,8 +356,9 @@ def desfazer_sql(a):
 BEGIN;
 CREATE TEMP TABLE alvo ON COMMIT DROP AS SELECT id, contact_id, contact_inbox_id FROM conversations
   WHERE account_id = {c} AND inbox_id = {x} AND additional_attributes->>'importado' = '{m}';
+-- equipe mexeu (mensagem, nota ou atividade sem a marca): a conversa fica INTEIRA, com o histórico, e a re-rodada a reconhece
+DELETE FROM alvo WHERE EXISTS (SELECT 1 FROM messages WHERE conversation_id = alvo.id AND coalesce(additional_attributes->>'importado', '') <> '{m}');
 DELETE FROM messages WHERE inbox_id = {x} AND additional_attributes->>'importado' = '{m}' AND conversation_id IN (SELECT id FROM alvo);
-DELETE FROM alvo WHERE EXISTS (SELECT 1 FROM messages WHERE conversation_id = alvo.id);  -- equipe escreveu: conversa fica
 DELETE FROM taggings WHERE taggable_type = 'Conversation' AND taggable_id IN (SELECT id FROM alvo);
 DELETE FROM conversations WHERE id IN (SELECT id FROM alvo);
 DELETE FROM contact_inboxes ci WHERE ci.id IN (SELECT contact_inbox_id FROM alvo)
@@ -375,7 +393,9 @@ def main():
     if a.acao == 'medir' and not a.corte:
         sys.exit('medir exige --corte')
     a.chave_arquivo = a.chave_arquivo or os.path.join(a.pasta or '', '.k')
-    if a.corte and datetime.fromisoformat(a.corte).tzinfo is None:
+    if a.acao == 'desfazer-sql' and not (a.conta and a.caixa):
+        sys.exit('desfazer-sql exige --conta (ou --unidade) e --caixa')
+    if a.corte and datetime.fromisoformat(a.corte.replace('Z', '+00:00')).tzinfo is None:
         sys.exit('--corte precisa do fuso (ex. -03:00)')
     {'baixar': baixar, 'medir': medir, 'gravar': gravar, 'desfazer-sql': desfazer_sql}[a.acao](a)
 
