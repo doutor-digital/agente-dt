@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ChatAnthropic } from '@langchain/anthropic';
-import { HumanMessage, SystemMessage, ToolMessage, type AIMessage, type BaseMessage } from '@langchain/core/messages';
+import { HumanMessage, SystemMessage, ToolMessage, AIMessage, type BaseMessage } from '@langchain/core/messages';
 
 process.env.DATABASE_URL ||= 'postgresql://falso:falso@127.0.0.1:1/falso';
 process.env.KOMMO_SUBDOMAIN ||= 'teste';
@@ -15,6 +15,11 @@ process.env.SESSION_JWT_SECRET ||= 'segredo-falso-de-teste-com-tamanho-suficient
 
 const {
   ID_FRENTE_COM_SONNET_55,
+  NOTA_DA_FRENTE,
+  NOTA_DE_QUALIFICACAO,
+  atenderPelaFrente,
+  mensagensDaFrente,
+  notaDaFrente,
   UNIDADES_DO_PILOTO_IA_BARATA,
   UNIDADES_QUE_ENTRAM_NA_FRENTE,
   frenteBloqueadaPeloModelo,
@@ -191,4 +196,31 @@ test('a chave não liga a frente num canal que ninguém pediu', () => {
     assert.equal(frenteLigadaNaUnidade('doutor-hernia-parauapebas', true, S55), false, 'Parauapebas é só CRM');
     assert.equal(frenteLigadaNoCrm(TATUI, true, S55), false, 'Tatuí é só Kommo');
   });
+});
+
+test('qualificação na frente: com a chave de janeiro o fim do prompt pede registra_qualificacao; desligada, a nota é a de antes', () => {
+  comChaves(ARAGUAINA, '', () => assert.equal(notaDaFrente(ARAGUAINA), NOTA_DA_FRENTE));
+  comChaves(ARAGUAINA, ARAGUAINA, () => {
+    const nota = notaDaFrente(ARAGUAINA);
+    assert.ok(nota.startsWith(NOTA_DA_FRENTE) && nota.includes('registra_qualificacao'));
+    const [sistema] = mensagensDaFrente([new SystemMessage('regras'), new HumanMessage('oi')], nota);
+    assert.ok(String(sistema!.content).endsWith(NOTA_DE_QUALIFICACAO));
+  });
+});
+
+test('qualificação na frente: a nota escolhida é a que chega ao Haiku', async () => {
+  let visto = '';
+  await atenderPelaFrente({
+    frente: { subiu: false },
+    mensagens: [new SystemMessage('regras'), new HumanMessage('oi')],
+    nota: NOTA_DE_QUALIFICACAO,
+    invocarFrente: async (m) => {
+      visto = String(m[0]!.content);
+      return new AIMessage('olá');
+    },
+    principal: async () => null,
+    registrar: async () => undefined,
+    modeloDaUnidade: S55,
+  });
+  assert.ok(visto.endsWith(NOTA_DE_QUALIFICACAO));
 });

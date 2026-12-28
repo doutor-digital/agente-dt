@@ -108,7 +108,7 @@ function normalizarResposta(s: string): string {
 import { podarHistorico } from './history-window.js';
 import { caracteresDoSistema, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
 import { mensagensParaPlanoB, semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
-import { limpezaDaFrente, limpezaDoHistorico, MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, avisarSeAFrenteFoiBloqueada, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
+import { limpezaDaFrente, limpezaDoHistorico, notaDaFrente, MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, avisarSeAFrenteFoiBloqueada, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
 import { alvoDoReescritor, podeRefazerNoPrincipal, type PlanoBEmUso } from './pos-processamento-plano-b.js';
 import { sanearHistorico, TEXTO_FERRAMENTA_INTERROMPIDA } from './historico-orfao.js';
 import { toolsParaOpenAI } from './tools-openai.js';
@@ -1355,6 +1355,7 @@ export async function buildAgentGraph(
             : atenderPelaFrente({
                 frente,
                 mensagens: finalMessages,
+                nota: notaDaFrente(unit.slug),
                 principal,
                 modeloDaUnidade: modelName,
                 ...(frente ? { modeloDaFrente: frente.espec.modelo } : {}),

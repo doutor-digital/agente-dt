@@ -253,6 +253,19 @@ Você é a primeira linha do atendimento. Em vez de responder, chame a ferrament
 - você está em dúvida sobre o que responder.
 Nos outros casos (saudação, acolher e explorar a dor, perguntas simples já respondidas nas regras), responda você mesma e registre os dados como as regras mandam.`;
 
+/**
+ * Só com a chave de janeiro (Kommo). Medido em produção (15–28/12/2026): nos turnos que o Haiku respondeu sozinho a qualificação foi gravada em 0,9%
+ * deles (8 de 887), e ela é o sinal que vai à Meta. A frente JÁ PODE gravar (`registrar_campo` está em `PODE_SOZINHA`); faltava o pedido explícito.
+ * É instrução, não garantia: quem garante campo preenchido é o `preenche-campos`.
+ */
+export const NOTA_DE_QUALIFICACAO = `## Qualificação (obrigatória, o paciente não vê)
+Se \`registra_qualificacao\` está entre os campos de \`registrar_campo\`: a partir da segunda mensagem do paciente, quando ele disser o que sente, perguntar preço ou horário, ou reagir a uma proposta, chame \`registrar_campo\` com esse campo NESTE turno, além de responder, pelo critério escrito na regra do campo. Se o interesse dele mudou desde o último registro, registre de novo.`;
+
+/** O que vai no fim do prompt da frente nesta unidade. Com a chave de janeiro desligada é `NOTA_DA_FRENTE`, byte a byte. */
+export function notaDaFrente(slug: string): string {
+  return frenteComSonnet55Ligada(slug) ? `${NOTA_DA_FRENTE}\n\n${NOTA_DE_QUALIFICACAO}` : NOTA_DA_FRENTE;
+}
+
 /** Só a frente recebe esta ferramenta; ela nunca é executada (a chamada sobe o turno antes do ToolNode). */
 export function ferramentaPassarTurno(): DynamicStructuredTool {
   return new DynamicStructuredTool({
@@ -556,13 +569,13 @@ export interface FrenteDoTurno {
 }
 
 /** A nota da frente no FIM do prompt do sistema (o prefixo em cache fica igual). */
-export function mensagensDaFrente(mensagens: BaseMessage[]): BaseMessage[] {
+export function mensagensDaFrente(mensagens: BaseMessage[], nota: string = NOTA_DA_FRENTE): BaseMessage[] {
   const [sistema, ...resto] = mensagens;
-  if (!sistema || sistema.getType() !== 'system') return [new SystemMessage(NOTA_DA_FRENTE), ...mensagens];
+  if (!sistema || sistema.getType() !== 'system') return [new SystemMessage(nota), ...mensagens];
   const c = sistema.content;
   const comNota = Array.isArray(c)
-    ? new SystemMessage({ content: [...c, { type: 'text', text: NOTA_DA_FRENTE }] } as never)
-    : new SystemMessage(`${String(c)}\n\n${NOTA_DA_FRENTE}`);
+    ? new SystemMessage({ content: [...c, { type: 'text', text: nota }] } as never)
+    : new SystemMessage(`${String(c)}\n\n${nota}`);
   return [comNota, ...resto];
 }
 
@@ -586,6 +599,8 @@ export async function atenderPelaFrente(args: {
   argumentosPermitidos?: ArgumentosPermitidos;
   /** O modelo que atende na frente (rastro). Ausente = `MODELO_DA_FRENTE` (o Haiku). */
   modeloDaFrente?: string;
+  /** O texto no fim do prompt da frente (`notaDaFrente`). Ausente = `NOTA_DA_FRENTE`. */
+  nota?: string;
 }): Promise<unknown> {
   const { frente, modeloDaUnidade } = args;
   const modeloDaFrente = args.modeloDaFrente ?? MODELO_DA_FRENTE;
@@ -596,7 +611,7 @@ export async function atenderPelaFrente(args: {
   let r: AIMessage;
   let decisao: DecisaoDaFrente;
   try {
-    r = await args.invocarFrente(mensagensDaFrente(args.mensagens));
+    r = await args.invocarFrente(mensagensDaFrente(args.mensagens, args.nota));
     decisao = decidirDaFrente(r, args.pode, args.argumentosPermitidos);
   } catch (err) {
     frente.subiu = true;
