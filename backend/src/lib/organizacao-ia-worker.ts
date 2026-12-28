@@ -34,7 +34,8 @@ import { calculateCost } from '../services/openai.service.js';
 import { chamarAnthropic } from './cadastro-triagem-ia.js';
 import { lerFalasDoCartao, transcreverAudios } from './conversa-do-cartao.js';
 import type { FalaDaConversa } from './sugestao-motivo.js';
-import { ETIQUETAS_DE_NAO_CONTATAR, contaTemEtiqueta } from './sofia-fecha-quente-morno.js';
+import { contaTemEtiqueta } from './sofia-fecha-quente-morno.js';
+import { ETIQUETAS_DE_NAO_CONTATAR } from './nao-contatar.js';
 import { ETIQUETA_CURRICULO } from './nao-paciente.js';
 import { temEtiqueta } from './rotina-nucleo.js';
 import { ehNumeroInterno } from './numeros-internos.js';
@@ -46,7 +47,10 @@ import { ETAPA } from './franquia-move.js';
 import { agoraLocalISO } from '../agent/consulta-que-passou.js';
 import { instrucao, montarPedido, lerFatosBrutos } from './organizacao-ia-leitura.js';
 import { parametrosParaProducao, UNIDADES_DA_ORGANIZACAO, type ConfigDaUnidade, type ResultadoDaConfig } from './organizacao-ia-config.js';
+import { ajustesNoPreenchido, blocoDoCartao, textoDoRelatorio, enviarRelatorio, relatorioLigado } from './organizacao-ia-relatorio.js';
+import { linkDoCartao } from './exame-de-imagem.js';
 import {
+  NOME_DO_CAMPO,
   conferirFatos,
   montarPlano,
   resumirConversa,
@@ -123,7 +127,7 @@ export interface Registro {
   motivoPulo: string | null;
   fatos: { fatos: Fatos; resumo: ResumoDaConversa; recusas: string[]; /** nome do cartão MASCARADO («Maria S.»), só para os exemplos legíveis */ nome?: string } | null;
   plano: Plano | null;
-  aplicado: { feito: string[]; falhou: string[] } | null;
+  aplicado: { feito: string[]; falhou: string[]; relatorio?: string } | null;
   modelo: string | null;
   tokensEntrada: number | null;
   tokensSaida: number | null;
@@ -242,6 +246,8 @@ export interface DepsDaOrganizacao {
   fecharPerdido: (unit: Unit, kommo: KommoDaOrganizacao, funis: Pick<Funis, 'comercialId'>, leadId: number, etapa: string, d: DecisaoParado, cartao: KommoLead) => Promise<'fechou' | 'travado' | 'sem-etiqueta' | 'nada'>;
   diario: Diario;
   simular: typeof registrarSimulacao;
+  /** o relatório ao grupo da secretária: chave própria, desligada */
+  relatorio: { ligado: (slug: string) => boolean; enviar: (grupo: string, texto: string) => Promise<boolean> };
   pausa: (ms: number) => Promise<void>;
 }
 
@@ -474,6 +480,7 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
   const pausarIaFieldId = unit.kommoPausedFieldId ?? null;
   let falhasDaIa = 0;
   let escritas = 0;
+  const relatados: string[] = [];
 
   for (const leadId of fila) {
     if (resumo.lidos >= tetoLeituras || resumo.chamadasIa >= tetoIa || escritas >= tetoEscritas) {
@@ -606,18 +613,15 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
         plano.pulos.push({ oQue: m.campo, porque: `já gravei este campo ${MAX_GRAVACOES_POR_CAMPO_DIA} vezes nas últimas 24 h neste cartão: parei para não brigar com outro escritor` });
         return false;
       });
-      // o PERDIDO só anda com o cartão esfriado: se a gravação do Frio caiu no teto de regravação, o PERDIDO cai junto
-      const perdendo = plano.mudancas.find((m): m is MudancaDeEtapa => m.tipo === 'etapa' && m.alvo === 'PERDIDO');
-      const esfriar = plano.mudancas.find((m) => m.tipo === 'campo' && m.campo === 'qualificacao' && m.depois === 'Frio');
-      if (perdendo && !esfriar && cartao.qualificacao !== 'Frio' && cartao.qualificacao !== null) segurarOPerdido(plano, 'o Frio que acompanha o PERDIDO não pôde ser gravado (teto de regravação): o cartão ficaria Morno');
-      else if (perdendo) {
-        // a trava da perda automática (consulta futura, pagou o antecipado, Quente/Morno) vale JÁ no plano — no seco também —, olhando o cartão COMO FICARIA
-        const trava = travaDaPerdaAutomatica(comQualificacao(l, campos.qualificacao, esfriar ? 'Frio' : cartao.qualificacao), agoraEpoch);
+      if (plano.mudancas.some((m) => m.tipo === 'etapa' && m.alvo === 'PERDIDO')) {
+        // a trava da perda automática (consulta futura, pagou o antecipado, Quente/Morno) vale JÁ no plano — no seco também —, olhando o cartão COMO ESTÁ
+        const trava = travaDaPerdaAutomatica(l, agoraEpoch);
         if (trava) segurarOPerdido(plano, `trava da perda automática: ${trava.motivo}`);
       }
       const mesmaConversa = !!ultimo && ultimo.ultimaMsgId === ultimaId;
       // plano igual ao do último registro NO MESMO MODO, na mesma conversa: nada de linha nova (idempotência)
-      if (mesmaConversa && ultimo.modo === (seco ? 'seco' : 'ligado') && assinatura(ultimo.plano) === assinatura(plano) && ultimo.resultado !== 'erro' && !chamou) {
+      // «pulou» não conta: o plano não foi aplicado e tem de ser tentado de novo
+      if (mesmaConversa && ultimo.modo === (seco ? 'seco' : 'ligado') && assinatura(ultimo.plano) === assinatura(plano) && ultimo.resultado !== 'erro' && ultimo.resultado !== 'pulou' && !chamou) {
         resumo.semMensagemNova++;
         continue;
       }
@@ -627,8 +631,15 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
       }
       resumo.comMudanca++;
 
+      // o bloco deste cartão no relatório à secretária, para as mudanças dadas (null = nada que a equipe tivesse preenchido)
+      const bloco = (mudancas: Mudanca[]) => {
+        const linhas = ajustesNoPreenchido(mudancas, cartao.ultimosMeus, cartao.etapa);
+        return linhas.length ? blocoDoCartao(linkDoCartao(unit, leadId), leadId, nome, linhas) : null;
+      };
+
       // 8) seco: só registra (diário + a tela «Só no papel»)
       if (seco) {
+        plano.relatorio = bloco(plano.mudancas) ?? undefined;
         for (const m of plano.mudancas) {
           if (m.tipo === 'campo') deps.simular(unit, ID_ORGANIZACAO_IA, { leadId, acao: 'gravaria', alvo: nomeDoCampo(m.campo), valor: m.depois, noCartao: m.antes, deEtapa: etapaNome, motivo: motivoDaTela(m) });
           else deps.simular(unit, ID_ORGANIZACAO_IA, { leadId, acao: 'moveria', alvo: m.depois, deEtapa: m.antes, valor: m.motivoDePerda ?? m.motivoDaEspera ?? null, motivo: motivoDaTela(m) });
@@ -654,7 +665,9 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
       escritas++;
       resumo.aplicados += aplicado.feito.length ? 1 : 0;
       const falhou = aplicado.falhou.length > 0;
-      await deps.diario.gravar(registro({ nome, unit, leadId, seco, rodada, agora, etapaAntes: etapaNome, etapaDepois: aplicado.feito.includes('etapa') ? etapaDepoisDe(plano) : null, resultado: falhou ? (aplicado.feito.length ? 'aplicou_parte' : 'erro') : 'aplicou', motivoPulo: falhou ? aplicado.falhou.join(' | ').slice(0, 500) : null, fatos, resumoConversa, recusas, plano, aplicado, ultimaId, ultimaEm, chamou, inicio }));
+      const relato = bloco(plano.mudancas.filter((m) => aplicado.feito.includes(m.tipo === 'campo' ? m.campo : 'etapa')));
+      if (relato) relatados.push(relato);
+      await deps.diario.gravar(registro({ nome, unit, leadId, seco, rodada, agora, etapaAntes: etapaNome, etapaDepois: aplicado.feito.includes('etapa') ? etapaDepoisDe(plano) : null, resultado: falhou ? (aplicado.feito.length ? 'aplicou_parte' : 'erro') : 'aplicou', motivoPulo: falhou ? aplicado.falhou.join(' | ').slice(0, 500) : null, fatos, resumoConversa, recusas, plano, aplicado: { ...aplicado, ...(relato ? { relatorio: relato } : {}) }, ultimaId, ultimaEm, chamou, inicio }));
       logger.warn({ unit: unit.slug, leadId, feito: aplicado.feito, falhou: aplicado.falhou, antes: etapaNome, depois: etapaDepoisDe(plano) }, 'organizacao-ia: cartão organizado');
     } catch (err) {
       resumo.erros++;
@@ -665,6 +678,10 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
         break;
       }
     }
+  }
+  if (relatados.length && deps.relatorio.ligado(unit.slug)) {
+    if (!config.grupoDoRelatorio) logger.warn({ unit: unit.slug }, 'organizacao-ia: relatório ligado sem `grupo_relatorio` nos parâmetros — não mandei (o texto está no diário)');
+    else if (!(await deps.relatorio.enviar(config.grupoDoRelatorio, textoDoRelatorio(relatados)).catch(() => false))) logger.warn({ unit: unit.slug, cartoes: relatados.length }, 'organizacao-ia: o relatório não saiu (o texto está no diário)');
   }
   return resumo;
 }
@@ -735,21 +752,12 @@ export function mascararNome(nome: string | null | undefined): string {
 }
 
 
-/** O cartão como ficaria com esta ★ Qualificação (para a trava da perda automática olhar o que VAI ser, não o que é). */
-export function comQualificacao(lead: KommoLead, def: DefinicaoDoCampo | null, valor: string | null): KommoLead {
-  if (!def) return lead;
-  const resto = (lead.custom_fields_values ?? []).filter((c) => c.field_id !== def.id);
-  const campo = valor ? [{ field_id: def.id, field_name: def.name, values: [{ value: valor }] }] : [];
-  return { ...lead, custom_fields_values: [...resto, ...campo] } as unknown as KommoLead;
-}
-
 /** Tira do plano o PERDIDO (e o Frio que só existia para ele) e diz por quê. */
 export function segurarOPerdido(plano: Plano, porque: string): void {
-  plano.mudancas = plano.mudancas.filter((m) => !(m.tipo === 'etapa' && m.alvo === 'PERDIDO') && !(m.tipo === 'campo' && m.campo === 'qualificacao' && /esfriou|Frio/.test(m.porque) && m.depois === 'Frio'));
+  plano.mudancas = plano.mudancas.filter((m) => !(m.tipo === 'etapa' && m.alvo === 'PERDIDO') && !(m.tipo === 'campo' && m.campo === 'qualificacao' && m.depois === 'Frio'));
   plano.pulos.push({ oQue: 'etapa', porque: `PERDIDO seguro: ${porque}` });
 }
 
-const NOME_DO_CAMPO: Record<CampoOrganizado, string> = { qualificacao: '★ Qualificação', queixa: '✎ Queixa', regiao_dor: '⚕ Região da dor', cidade: '⌂ Cidade' };
 export const nomeDoCampo = (c: CampoOrganizado) => NOME_DO_CAMPO[c];
 
 function motivoDaTela(m: Mudanca): string {
@@ -840,13 +848,8 @@ export async function aplicarPlano(a: AplicarEntrada): Promise<{ feito: string[]
         feito.push(...todos.map((x) => x.chave), 'etapa');
       }
     } else if (etapa && etapa.alvo === 'PERDIDO') {
-      // campos antes (a temperatura esfria ANTES da trava ler o cartão), depois o fecho do `parados`: NO_FOLLOW_UP antes do status,
-      // motivo no cartão, loss reason, trava da perda automática, nota
-      if (itens.length) {
-        await kommo.gravarCamposDoLead(lead.id, itens.map((x) => x.item));
-        feito.push(...itens.map((x) => x.chave));
-      }
-      const fresco = await kommo.getLead(lead.id);
+      // primeiro o fecho do `parados` (NO_FOLLOW_UP antes do status, motivo, loss reason, trava da perda automática, nota); a ★ só
+      // esfria DEPOIS dele: cartão que o fecho segurou não pode ficar Frio e aberto, sem a proteção contra os outros robôs
       const d: DecisaoParado = {
         para: 'PERDIDO',
         regra: `a IA leu a conversa: ${etapa.porque}`,
@@ -858,9 +861,10 @@ export async function aplicarPlano(a: AplicarEntrada): Promise<{ feito: string[]
         etiquetaObrigatoria: true,
         nota: `Movido de ${a.etapaNome} para PERDIDO pela IA, que leu a conversa. Motivo: ${etapa.motivoDePerda}. ${etapa.porque}. Etiqueta ${TAG_SEM_REGUA} aplicada antes: a régua de PERDIDO não manda mensagem. Se o paciente voltar a escrever, a Sofia retoma.`,
       };
-      const r = await a.deps.fecharPerdido(unit, kommo, a.funis, lead.id, a.etapaNome, d, fresco);
+      const r = await a.deps.fecharPerdido(unit, kommo, a.funis, lead.id, a.etapaNome, d, lead);
       if (r === 'fechou') feito.push('etapa');
       else falhou.push(`etapa: PERDIDO não foi feito (${r === 'travado' ? 'a trava da perda automática segurou o cartão' : r === 'sem-etiqueta' ? 'a etiqueta NO_FOLLOW_UP não entrou' : 'o cartão mudou de etapa no meio'})`);
+      await finalizarCampos(kommo, lead.id, r === 'fechou' ? itens : itens.filter((x) => x.chave !== 'qualificacao'), feito, falhou);
     } else if (itens.length) {
       await kommo.gravarCamposDoLead(lead.id, itens.map((x) => x.item));
       feito.push(...itens.map((x) => x.chave));
@@ -925,6 +929,8 @@ export const depsReais: DepsDaOrganizacao = {
     return { texto: r.texto, entrada: r.entrada, saida: r.saida, custoUsd: calculateCost(MODELO, r.entrada, r.saida) };
   },
   consultaNaFranquia: async (unit, lead) => {
+    // sem o CRM da franquia ligado, `franquiaDoPaciente` responderia «nada consta»: isso é «não sei», não «não tem consulta»
+    if (!unit.spineEnabled || !unit.spineToken) return null;
     try {
       const f = await franquiaDoPaciente(unit, lead.id, lead.name ?? null, Math.floor(Date.now() / 1000));
       return f.consultaFutura || f.emAndamento;
@@ -937,6 +943,7 @@ export const depsReais: DepsDaOrganizacao = {
   fecharPerdido: (unit, kommo, funis, leadId, etapa, d, cartao) => fecharOuSegurar(unit, kommo as KommoClient, funis as Funis, leadId, etapa, d, false, ID_ORGANIZACAO_IA, cartao),
   diario: diarioReal,
   simular: registrarSimulacao,
+  relatorio: { ligado: (slug) => relatorioLigado(slug), enviar: enviarRelatorio },
   pausa: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 

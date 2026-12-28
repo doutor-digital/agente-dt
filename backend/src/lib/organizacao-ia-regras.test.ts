@@ -194,7 +194,7 @@ test('«Não interagiu» respeita as travas: sem NO_FOLLOW_UP na conta, Quente, 
   assert.ok(q.pulos.some((x) => /Quente nunca vai a PERDIDO/.test(x.porque)));
 });
 
-test('«Não deu continuidade»: conversou e parou há 3 dias → PERDIDO e esfria Morno para Frio; com 2 dias não; Quente nunca', () => {
+test('«Não deu continuidade»: conversou e parou há 3 dias → só o FRIO vai a PERDIDO; com 2 dias não; Quente e Morno nunca', () => {
   const conversa = (diasParado: number): FalaDaConversa[] => [
     fala('PACIENTE', AD, hora(24 * (diasParado + 1))),
     fala('SOFIA', 'Bom dia! Com quem eu falo?', hora(24 * (diasParado + 1)) + 60),
@@ -202,13 +202,85 @@ test('«Não deu continuidade»: conversou e parou há 3 dias → PERDIDO e esfr
     fala('SOFIA', 'Maria, o tratamento é conservador, sem cirurgia. Quer agendar uma avaliação?', hora(24 * diasParado)),
   ];
   const b: FatosBrutos = { dor_tratada: 'sim', trecho_dor: 'estou com dor na lombar e queria saber como funciona o tratamento' };
-  const tres = organizar(conversa(3), b, { qualificacao: 'Morno' });
+  const tres = organizar(conversa(3), b, { qualificacao: 'Frio' });
   assert.equal(etapa(tres)?.motivoDePerda, 'Não deu continuidade ao atendimento');
-  assert.equal(campo(tres, 'qualificacao')?.depois, 'Frio', 'esfriou junto: a trava do parados segura Morno');
-  assert.equal(etapa(organizar(conversa(2), b, { qualificacao: 'Morno' })), undefined);
+  assert.equal(etapa(organizar(conversa(2), b, { qualificacao: 'Frio' })), undefined);
   assert.equal(etapa(organizar(conversa(5), b, { qualificacao: 'Quente' })), undefined);
   // o prazo é por unidade
-  assert.equal(etapa(organizar(conversa(2), b, { qualificacao: 'Morno' }, { ...SALTO, diasNaoDeuContinuidade: 2 }))?.alvo, 'PERDIDO');
+  assert.equal(etapa(organizar(conversa(2), b, { qualificacao: 'Frio' }, { ...SALTO, diasNaoDeuContinuidade: 2 }))?.alvo, 'PERDIDO');
+});
+
+// ── revisão do sênior (22/12) e decisão do João (28/12) ─────────────────────────────────────────────────────
+
+const PARADO_HA_4_DIAS = [
+  fala('PACIENTE', AD, hora(24 * 5)),
+  fala('SOFIA', 'Bom dia! Com quem eu falo?', hora(24 * 5) + 60),
+  fala('PACIENTE', 'Sou a Maria, estou com dor na lombar e queria saber como funciona o tratamento', hora(24 * 5) + 600),
+  fala('SOFIA', 'Quer agendar uma avaliação?', hora(24 * 4)),
+];
+const DOR: FatosBrutos = { dor_tratada: 'sim', trecho_dor: 'estou com dor na lombar e queria saber como funciona o tratamento' };
+
+/** roda a regra duas vezes, aplicando no cartão o que a 1ª rodada gravaria (como o worker faria) */
+function duasRodadas(c: Partial<CartaoParaOrganizar>, falas = PARADO_HA_4_DIAS, b = DOR) {
+  const um = organizar(falas, b, c);
+  const q = campo(um, 'qualificacao')?.depois;
+  const dois = organizar(falas, b, q ? { ...c, qualificacao: q, ultimosMeus: { qualificacao: q } } : c);
+  return [um, dois];
+}
+
+test('Quente que a PRÓPRIA automação gravou não é rebaixado com rebaixa_quente=false, e não vai a PERDIDO em 2 rodadas', () => {
+  for (const p of duasRodadas({ qualificacao: 'Quente', ultimosMeus: { qualificacao: 'Quente' } })) {
+    assert.equal(campo(p, 'qualificacao'), undefined);
+    assert.equal(etapa(p), undefined);
+  }
+});
+
+test('Morno parado fica Morno e não perde por robô — da SDR, meu, ou o que a regra acabou de dar', () => {
+  for (const c of [{ qualificacao: 'Morno' }, { qualificacao: 'Morno', ultimosMeus: { qualificacao: 'Morno' } }, {}]) {
+    for (const p of duasRodadas(c)) {
+      assert.equal(etapa(p), undefined, JSON.stringify(c));
+      assert.notEqual(campo(p, 'qualificacao')?.depois, 'Frio');
+    }
+  }
+  // nem o Morno cuja conversa a regra daria Frio (só anúncio, ou «sem dinheiro»): a trava de 26/10 vale para todo motivo
+  for (const u of [{}, { ultimosMeus: { qualificacao: 'Morno' } }]) {
+    const p = organizar(SO_ANUNCIO(30), {}, { qualificacao: 'Morno', ...u });
+    assert.equal(etapa(p), undefined);
+    assert.equal(campo(p, 'qualificacao'), undefined);
+  }
+  const semDinheiro = [fala('PACIENTE', AD, hora(40)), fala('PACIENTE', 'Infelizmente não tenho condições de pagar, obrigada', hora(30)), fala('SOFIA', 'Tudo bem!', hora(29))];
+  const p = organizar(semDinheiro, { situacao: 'sem_dinheiro', trecho_situacao: 'não tenho condições de pagar' }, { qualificacao: 'Morno' });
+  assert.equal(etapa(p), undefined);
+});
+
+test('«Salto de Pirapora» não vira Quente mesmo com a IA devolvendo só «Salto» (nem quando o cartão já diz «Salto»)', () => {
+  for (const onde of ['Moro em Salto de Pirapora', 'sou de salto grande', 'Moro em Salto do Itararé mesmo']) {
+    const frase = `Tenho dor lombar, quero agendar uma avaliação. ${onde}`;
+    const b: FatosBrutos = { cidade: 'Salto', trecho_cidade: frase, dor_tratada: 'sim', trecho_dor: frase, quer_avaliar: 'sim', trecho_intencao: frase };
+    for (const c of [{}, { cidade: 'Salto' }]) {
+      const p = organizar([fala('PACIENTE', frase, hora(2))], b, c);
+      assert.equal(p.temperatura?.temperatura, 'Morno', `${onde} ${JSON.stringify(c)}`);
+      assert.equal(campo(p, 'cidade'), undefined);
+    }
+  }
+  for (const onde of ['Moro em Salto, tem horário?', 'sou de Salto SP', 'moro em salto de sp', 'Salto/SP', 'moro em Salto no centro']) {
+    const frase = `Tenho dor lombar, quero agendar uma avaliação. ${onde}`;
+    const b: FatosBrutos = { cidade: 'Salto', trecho_cidade: frase, dor_tratada: 'sim', trecho_dor: frase, quer_avaliar: 'sim', trecho_intencao: frase };
+    assert.equal(organizar([fala('PACIENTE', frase, hora(2))], b).temperatura?.temperatura, 'Quente', onde);
+  }
+});
+
+test('«marcou» envelhece: antigo, sem hora ou desmarcado depois não leva para CONFERIR NA FRANQUIA', () => {
+  const t = 'Ficou agendado para quinta, 24/12, às 15h.';
+  const b: FatosBrutos = { marcou: 'sim', trecho_marcou: t };
+  const conversa = (h: number, ...depois: FalaDaConversa[]) => [fala('PACIENTE', AD, hora(h + 1)), fala('PACIENTE', 'Pode ser quinta às 15h', hora(h) - 60), fala('SOFIA', t, hora(h)), ...depois];
+  const alvo = (falas: FalaDaConversa[]) => etapa(organizar(falas, b, { consultaNaFranquia: false }))?.alvo;
+  assert.equal(alvo(conversa(5)), 'CONFERIR');
+  assert.equal(alvo(conversa(5, fala('SOFIA', 'Se precisar remarcar é só avisar', hora(4)))), 'CONFERIR', 'o aviso padrão da clínica não desmarca');
+  assert.notEqual(alvo(conversa(24 * 10)), 'CONFERIR', '10 dias atrás');
+  assert.notEqual(alvo(conversa(5, fala('PACIENTE', 'Vou precisar desmarcar, não vou conseguir ir', hora(2)))), 'CONFERIR');
+  assert.notEqual(alvo(conversa(5, fala('EQUIPE', 'Sua consulta foi cancelada, ok?', hora(2)))), 'CONFERIR');
+  assert.notEqual(alvo([fala('PACIENTE', AD, hora(5)), { autor: 'SOFIA', texto: t }]), 'CONFERIR', 'sem hora');
 });
 
 // ── etapa: EM ESPERA ────────────────────────────────────────────────────────────────────────────────────────
@@ -265,7 +337,7 @@ test('sem dinheiro: «vou me organizar» → EM ESPERA «Financeiro agora não»
     fala('PACIENTE', 'Não tenho condição nenhuma de pagar isso, obrigada', hora(30)), fala('SOFIA', 'Entendo, fico à disposição.', hora(30) + 60),
   ];
   const b: FatosBrutos = { situacao: 'sem_dinheiro', trecho_situacao: 'Não tenho condição nenhuma de pagar isso, obrigada' };
-  const p = organizar(encerrou, b, { qualificacao: 'Morno' });
+  const p = organizar(encerrou, b);
   assert.equal(etapa(p)?.motivoDePerda, 'Sem condições financeira');
   assert.equal(campo(p, 'qualificacao')?.depois, 'Frio');
   // no meio da conversa (calado há 2 h) NÃO fecha
@@ -337,8 +409,8 @@ test('★ Qualificação: nunca sobrescreve outro escritor — só SOBE para Que
 });
 
 test('★ Qualificação: o que EU gravei posso revisar; se alguém mudou depois de mim, respeito (nada de regravação eterna)', () => {
-  const minhaRevisao = organizar(SO_ANUNCIO(5), {}, { qualificacao: 'Morno', ultimosMeus: { qualificacao: 'Morno' } });
-  assert.equal(campo(minhaRevisao, 'qualificacao')?.depois, 'Frio');
+  const minhaRevisao = organizar(CONVERSA_QUENTE.slice(0, 3), { dor_tratada: 'sim', trecho_dor: 'Tenho dor lombar há 2 anos' }, { qualificacao: 'Frio', ultimosMeus: { qualificacao: 'Frio' } });
+  assert.equal(campo(minhaRevisao, 'qualificacao')?.depois, 'Morno');
   const alguemMudou = organizar(CONVERSA_QUENTE, BRUTOS_QUENTE, { qualificacao: 'Frio', ultimosMeus: { qualificacao: 'Morno' } });
   assert.equal(campo(alguemMudou, 'qualificacao'), undefined);
   assert.ok(alguemMudou.pulos.some((x) => /alguém mudou/.test(x.porque)));

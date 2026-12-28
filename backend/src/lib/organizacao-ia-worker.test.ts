@@ -17,6 +17,7 @@ import {
   MAX_GRAVACOES_POR_CAMPO_DIA,
   MAX_LEITURAS,
   aplicarPlano,
+  depsReais,
   cartaoMudou,
   etapaDoCartao,
   gravacoesDoCampo,
@@ -28,7 +29,6 @@ import {
   _zerarTentativasDaFinalParaTeste,
   _zerarRecuoDaIaParaTeste,
   MAX_TENTATIVAS_DA_FINAL,
-  comQualificacao,
   rodarUnidade,
   ultimosMeus,
   camposDaConta,
@@ -37,6 +37,7 @@ import {
   type KommoDaOrganizacao,
   type Registro,
 } from './organizacao-ia-worker.js';
+import { relatorioLigado } from './organizacao-ia-relatorio.js';
 import { lerConfigDaUnidade, parametrosDe, SUGESTOES_DA_UNIDADE } from './organizacao-ia-config.js';
 import type { FatosBrutos } from './organizacao-ia-regras.js';
 
@@ -107,13 +108,15 @@ interface Mundo {
   franquia: boolean | null;
   desligaNoMeio: boolean;
   tetoCampo: number;
+  relatorioLigado: boolean;
+  relatorios: Array<{ grupo: string; texto: string }>;
 }
 let m: Mundo;
 
 beforeEach(() => {
   _zerarTentativasDaFinalParaTeste();
   _zerarRecuoDaIaParaTeste();
-  m = { estado: 'seco', leads: new Map(), falas: new Map(), brutos: new Map(), eventos: new Map(), registros: [], escritas: [], chamadasIa: 0, leituras: [], simuladas: [], fechamentos: [], mudaAntesDeEscrever: null, ultimaLida: 0, iaFalha: false, noFollowUp: true, franquia: null, desligaNoMeio: false, tetoCampo: 0 };
+  m = { estado: 'seco', leads: new Map(), falas: new Map(), brutos: new Map(), eventos: new Map(), registros: [], escritas: [], chamadasIa: 0, leituras: [], simuladas: [], fechamentos: [], mudaAntesDeEscrever: null, ultimaLida: 0, iaFalha: false, noFollowUp: true, franquia: null, desligaNoMeio: false, tetoCampo: 0, relatorioLigado: false, relatorios: [] };
 });
 
 function poeLead(id: number, falas: FalaDaConversa[], brutos: FatosBrutos | null, extra: Parameters<typeof lead>[1] = {}, ultimaMsgEm?: number) {
@@ -187,6 +190,7 @@ function deps(): DepsDaOrganizacao {
       gravar: async (r) => void m.registros.push(r),
     },
     simular: ((_u: unknown, _a: string, s: { acao: string; alvo: string }) => void m.simuladas.push({ acao: s.acao, alvo: s.alvo })) as DepsDaOrganizacao['simular'],
+    relatorio: { ligado: () => m.relatorioLigado, enviar: async (grupo, texto) => (m.relatorios.push({ grupo, texto }), true) },
     pausa: async () => undefined,
   };
 }
@@ -320,7 +324,7 @@ test('LIGADO: «vou pensar» → etapa EM ESPERA com «Retomar em» e motivo, tu
   assert.equal(m.registros[0].etapaDepois, 'EM ESPERA');
 });
 
-test('LIGADO: PERDIDO «Não interagiu» passa pelo fecho do parados com NO_FOLLOW_UP obrigatório; a temperatura (Frio) é gravada ANTES', async () => {
+test('LIGADO: PERDIDO «Não interagiu» passa pelo fecho do parados com NO_FOLLOW_UP obrigatório; a temperatura (Frio) só é gravada DEPOIS do fecho', async () => {
   m.estado = 'ligado';
   poeLead(2, [fala('PACIENTE', AD, hora(30)), fala('SOFIA', 'Bom dia! Com quem eu falo?', hora(30) + 60)], {}, {}, hora(30));
   await rodarUnidade(unidade(), 'final', deps());
@@ -329,7 +333,7 @@ test('LIGADO: PERDIDO «Não interagiu» passa pelo fecho do parados com NO_FOLL
   assert.equal(m.fechamentos[0].d.etiquetaObrigatoria, true);
   assert.deepEqual(m.fechamentos[0].d.etiquetas, ['NO_FOLLOW_UP']);
   const ordem = m.escritas.map((e) => e.split(' ')[0]);
-  assert.deepEqual(ordem, ['campos', 'perdido'], 'campo (Frio) primeiro, depois o fecho');
+  assert.deepEqual(ordem, ['perdido', 'campos'], 'o fecho primeiro; o Frio só depois que ele aconteceu');
   assert.equal(m.registros[0].resultado, 'aplicou');
 });
 
@@ -342,10 +346,34 @@ test('LIGADO: cartão que MUDOU enquanto a IA lia não é escrito (a SDR pode te
   const kommoQueMuda = { ...kommoBase, getLead: async (id: number) => (++n >= 2 ? lead(id, { campos: { 1: 'Frio' } }) : kommoBase.getLead(id)) } as unknown as KommoDaOrganizacao;
   d.kommo = () => kommoQueMuda;
   const r = await rodarUnidade(unidade(), 'durante', d);
-  assert.deepEqual(m.escritas, []);
+  assert.equal(m.escritas.length, 0);
   assert.equal(m.registros[0].resultado, 'pulou');
   assert.match(m.registros[0].motivoPulo ?? '', /mudou enquanto a IA lia/);
   assert.equal(r.aplicados, 0);
+  // a rodada seguinte, com o cartão parado, tem de tentar de novo (o mesmo plano não pode engolir o «pulou»)
+  d.kommo = () => kommoBase;
+  await rodarUnidade(unidade(), 'durante', d);
+  assert.ok(m.escritas.some((e) => e.startsWith('campos 1')), `tentou de novo: ${m.escritas.join(' | ')}`);
+  assert.equal(m.registros.at(-1)?.resultado, 'aplicou');
+});
+
+test('LIGADO: PERDIDO que o fecho segura (trava, etiqueta que não entrou, cartão que andou) NÃO deixa o cartão Frio e aberto', async () => {
+  for (const volta of ['travado', 'sem-etiqueta', 'nada'] as const) {
+    m.estado = 'ligado';
+    m.registros = [];
+    m.escritas = [];
+    poeLead(2, [fala('PACIENTE', AD, hora(30)), fala('SOFIA', 'Bom dia! Com quem eu falo?', hora(30) + 60)], {}, {}, hora(30));
+    const d = deps();
+    d.fecharPerdido = async () => volta;
+    await rodarUnidade(unidade(), 'final', d);
+    assert.ok(!m.escritas.some((e) => /"field_id":1,/.test(e)), `${volta}: ${m.escritas.join(' | ')}`);
+  }
+});
+
+test('franquia: unidade sem o CRM da franquia ligado = «não consegui conferir» (null), nunca «não tem consulta»', async () => {
+  for (const extra of [{ spineEnabled: false, spineToken: 'x' }, { spineEnabled: true, spineToken: null }]) {
+    assert.equal(await depsReais.consultaNaFranquia(unidade('doutor-hernia-salto', extra as never), lead(1)), null);
+  }
 });
 
 test('LIGADO: a conversa diz que marcou e a franquia não tem a consulta → CONFERIR NA FRANQUIA; franquia fora do ar → nada', async () => {
@@ -494,11 +522,13 @@ test('a varredura final que falha NÃO se repete a cada 10 min: no máximo 3 ten
   assert.deepEqual(sequencia, ['final', 'final', 'final', 'durante', 'durante']);
 });
 
-test('PERDIDO seguro já no plano (seco também): a trava da perda automática olha o cartão COMO FICARIA; comQualificacao troca só a ★', () => {
-  const defs = camposDaConta(DEFS);
-  const copia = comQualificacao(lead(5, { campos: { 1: 'Morno' } }), defs.qualificacao, 'Frio');
-  assert.equal((copia.custom_fields_values ?? []).find((c) => c.field_id === 1)?.values?.[0]?.value, 'Frio');
-  assert.equal((copia.custom_fields_values ?? []).filter((c) => c.field_id === 1).length, 1);
+test('PERDIDO seguro já no plano (seco também): a trava da perda automática olha o cartão COMO ESTÁ; a etiqueta «Morno» segura', async () => {
+  m.estado = 'seco';
+  poeLead(5, [fala('PACIENTE', AD, hora(30)), fala('SOFIA', 'Bom dia! Com quem eu falo?', hora(30) + 60)], {}, { _embedded: { tags: [{ name: 'Morno' }], contacts: [{ id: 50, is_main: true }] } } as never, hora(30));
+  await rodarUnidade(unidade(), 'final', deps());
+  assert.ok(!m.registros[0].plano?.mudancas.some((x) => x.tipo === 'etapa'));
+  assert.ok(!m.registros[0].plano?.mudancas.some((x) => x.tipo === 'campo' && x.depois === 'Frio'), 'sem o fecho, sem o Frio');
+  assert.match(m.registros[0].plano?.pulos.map((x) => x.porque).join(' ') ?? '', /trava da perda automática: Morno/);
 });
 
 test('a etapa de entrada tem dois nomes na rede («Incoming leads» e «Etapa de leads de entrada»): o estoque acha qualquer um', async () => {
@@ -526,4 +556,33 @@ test('EM ESPERA sem a opção do «Motivo da espera» na conta: move sem o motiv
   assert.ok(!/"field_id":5/.test(mover!), 'sem o motivo que a conta não tem');
   assert.equal(m.registros[0].resultado, 'aplicou_parte');
   assert.match(m.registros[0].motivoPulo ?? '', /não existe no campo/);
+});
+
+test('relatório: só o que a equipe já tinha preenchido, nasce calado, e com a chave própria manda UMA mensagem ao grupo da unidade', async () => {
+  const u = unidade('doutor-hernia-salto', { kommoSubdomain: 'salto', pipelineIntents: { organizacao_ia: { grupo_relatorio: '120363415681041746@g.us' } } as never });
+  const roda = async () => {
+    m.registros = [];
+    poeLead(1, CONVERSA_QUENTE(), BRUTOS_QUENTE, { campos: { 1: 'Morno' } }); // a equipe tinha posto Morno
+    poeLead(2, CONVERSA_QUENTE(), BRUTOS_QUENTE); // cartão vazio: preencher não é alterar
+    await rodarUnidade(u, 'durante', deps());
+    return m.registros.find((r) => r.kommoLeadId === 1)!;
+  };
+  m.estado = 'seco';
+  m.relatorioLigado = true;
+  assert.match((await roda()).plano?.relatorio ?? '', /Morno → Quente/);
+  assert.equal(m.relatorios.length, 0, 'no seco nada sai');
+  m.estado = 'ligado';
+  m.relatorioLigado = false;
+  assert.match((await roda()).aplicado?.relatorio ?? '', /salto\.kommo\.com\/leads\/detail\/1\n★ Qualificação: Morno → Quente/);
+  assert.equal(m.relatorios.length, 0, 'sem a chave própria nada sai');
+  m.relatorioLigado = true;
+  await roda();
+  assert.equal(m.relatorios.length, 1);
+  assert.equal(m.relatorios[0].grupo, '120363415681041746@g.us');
+  assert.ok(!m.relatorios[0].texto.includes('/detail/2'), 'campo vazio preenchido não é relatado');
+});
+
+test('relatório: a chave nasce desligada', () => {
+  assert.equal(relatorioLigado('doutor-hernia-salto', undefined), false);
+  assert.equal(relatorioLigado('doutor-hernia-salto', ''), false);
 });

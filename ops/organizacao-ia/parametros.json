@@ -21,7 +21,8 @@
     "motivo_sem_condicoes": "idem, para sem dinheiro.",
     "motivo_plano_de_saude": "idem, para só plano de saúde.",
     "espera_vai_decidir": "opção do ⊘ Motivo da espera para «vou pensar / ver com a família».",
-    "espera_financeiro": "opção do ⊘ Motivo da espera para «sem dinheiro agora, vou me organizar»."
+    "espera_financeiro": "opção do ⊘ Motivo da espera para «sem dinheiro agora, vou me organizar».",
+    "grupo_relatorio": "opcional: grupo da secretária (…@g.us) que recebe o relatório de ajustes; null = ninguém. Só envia com a chave «organizacao-ia-relatorio» ligada."
   },
   "doutor-hernia-salto": {
     "parametros_confirmados": false,
@@ -49,7 +50,8 @@
     "motivo_sem_condicoes": "Sem condições financeira",
     "motivo_plano_de_saude": "Plano de Saúde",
     "espera_vai_decidir": "Vai decidir",
-    "espera_financeiro": "Financeiro agora não"
+    "espera_financeiro": "Financeiro agora não",
+    "grupo_relatorio": "120363415681041746@g.us"
   },
   "doutor-hernia-tatui": {
     "parametros_confirmados": false,
@@ -72,6 +74,7 @@
     "motivo_sem_condicoes": "Sem condições financeira",
     "motivo_plano_de_saude": "Plano de Saúde",
     "espera_vai_decidir": "Vai decidir",
-    "espera_financeiro": "Financeiro agora não"
+    "espera_financeiro": "Financeiro agora não",
+    "grupo_relatorio": null
   }
 }

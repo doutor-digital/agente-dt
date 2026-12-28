@@ -84,6 +84,10 @@ export interface Fatos {
   querAvaliar: SimNaoSei;
   /** a conversa diz que a consulta foi marcada (dia/hora combinados) */
   marcou: SimNaoSei;
+  /** epoch (s) da fala que prova o «marcou»; sem hora não dá para saber se ainda vale */
+  marcouEm?: number | null;
+  /** o paciente escreveu um nome MAIOR que a cidade que a IA devolveu («Salto de Pirapora» × «Salto»): é outra cidade */
+  cidadeIncerta?: string;
   situacao: Situacao;
   /** AAAA-MM-DD que o paciente deu para voltar a falar, ou null */
   dataParaVoltar: string | null;
@@ -252,16 +256,23 @@ export function classificarTemperatura(
   if (f.dorTratada === 'nao') return { temperatura: 'Frio', porque: 'a dor que ele descreve não é a que a clínica trata', faltou: [] };
   if (conversa.falasSubstantivas === 0) return { temperatura: 'Frio', porque: 'não disse nada além do texto do anúncio ou de um cumprimento', faltou: [] };
 
-  const mora = config.cidades.length === 0 ? 'nao_sei' : moraNaRegiao(config.cidades, f.cidade, cidadeDoCartao);
+  // a cidade escrita por inteiro vale mais que o cartão (que pode ter saído da mesma frase, cortada)
+  const mora = config.cidades.length === 0 ? 'nao_sei' : moraNaRegiao(config.cidades, f.cidadeIncerta ?? f.cidade, cidadeDoCartao);
   const faltou: string[] = [];
   if (config.cidades.length === 0) faltou.push('cidade (a clínica ainda não definiu a região)');
   else if (mora === 'nao_sei') faltou.push('cidade (não disse onde mora)');
-  else if (mora === 'fora_da_lista') faltou.push(`cidade «${f.cidade ?? cidadeDoCartao}» fora da lista da clínica (confirmar)`);
+  else if (mora === 'fora_da_lista') faltou.push(`cidade «${f.cidadeIncerta ?? f.cidade ?? cidadeDoCartao}» fora da lista da clínica (confirmar)`);
   if (f.dorTratada !== 'sim') faltou.push('dor que a clínica trata (não ficou claro)');
   if (f.querAvaliar !== 'sim') faltou.push('intenção de marcar a avaliação (só pergunta/conversa)');
   if (!faltou.length) return { temperatura: 'Quente', porque: 'mora na região, tem a dor que a clínica trata e quer marcar a avaliação', faltou };
   return { temperatura: 'Morno', porque: `engajou, mas falta: ${faltou.join('; ')}`, faltou };
 }
+
+/** um «ficou agendado» mais velho que isto não manda mais o cartão para CONFERIR NA FRANQUIA */
+export const MARCOU_VALE_H = 72;
+/** textos normalizados. A clínica costuma avisar «se precisar remarcar»: dela só conta o que afirma que caiu */
+const PACIENTE_DESMARCOU = /\b(desmarc|cancel|remarc|reagend)\w*|\badiar\b|\bnao (vou|irei|poderei|posso|consigo|conseguirei) (mais )?(poder |conseguir )?(ir|comparecer)\b|\bnao (vou|irei) (poder|conseguir)\b/;
+const CLINICA_DESMARCOU = /\b(desmarcad[oa]|cancelad[oa]|desmarquei|cancelei|desmarcamos|cancelamos)\b/;
 
 // ─── o plano ─────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -305,7 +316,11 @@ export interface Plano {
   mudancas: Mudanca[];
   pulos: Pulo[];
   temperatura: ResultadoDaTemperatura | null;
+  /** no seco: o que o relatório ao grupo da secretária diria */
+  relatorio?: string;
 }
+
+export const NOME_DO_CAMPO: Record<CampoOrganizado, string> = { qualificacao: '★ Qualificação', queixa: '✎ Queixa', regiao_dor: '⚕ Região da dor', cidade: '⌂ Cidade' };
 
 function diaDaSemana(iso: string): number {
   return new Date(`${iso}T12:00:00Z`).getUTCDay();
@@ -369,41 +384,45 @@ export function montarPlano(e: EntradaDoPlano): Plano {
   const avancou = cartao.etapa === 'AGENDADO' || cartao.temConsultaMarcada;
   const temp = classificarTemperatura(config, fatos, conversa, cartao.cidade, avancou);
 
-  // ── a etapa primeiro: se vai a PERDIDO, a temperatura acompanha (esfria) ────────────────────────────────────
-  let etapa = decidirEtapa(e, temp, pulos);
-  const perdendo = etapa?.alvo === 'PERDIDO';
-  if (perdendo && cartao.qualificacao === 'Quente') {
-    pulos.push({ oQue: 'etapa', porque: 'está Quente: Quente nunca vai a PERDIDO por robô' });
-    etapa = null;
-  }
-  const alvoTemp: ResultadoDaTemperatura = perdendo && etapa ? { temperatura: 'Frio', porque: `esfriou: ${etapa.porque}`, faltou: [] } : temp;
-
-  // ── ★ Qualificação ──────────────────────────────────────────────────────────────────────────────────────────
   const meu = cartao.ultimosMeus.qualificacao;
   const atual = cartao.qualificacao;
+
+  // ── a etapa primeiro. Só o FRIO parado vai a PERDIDO (João, 28/12): o que conta é como o cartão fica ─────────
+  let etapa = decidirEtapa(e, temp, pulos);
+  if (etapa?.alvo === 'PERDIDO') {
+    // cartão vazio ou com o valor que EU gravei acompanha a regra; o de outro escritor só muda para subir
+    const acompanhaARegra = VAZIO(atual) || atual === meu;
+    const fica = atual === 'Quente' || temp.temperatura === 'Quente' ? 'Quente' : atual === 'Morno' || (acompanhaARegra && temp.temperatura === 'Morno') ? 'Morno' : null;
+    if (fica) {
+      pulos.push({ oQue: 'etapa', porque: `está ${fica}: ${fica} nunca vai a PERDIDO por robô` });
+      etapa = null;
+    }
+  }
+
+  // ── ★ Qualificação ──────────────────────────────────────────────────────────────────────────────────────────
   const trechoQ = fatos.trechos.intencao ?? fatos.trechos.dor;
-  const escreveQ = (antes: string | null, porque: string) => mudancas.push({ tipo: 'campo', campo: 'qualificacao', antes, depois: alvoTemp.temperatura, porque, trecho: trechoQ });
+  const escreveQ = (antes: string | null, porque: string) => mudancas.push({ tipo: 'campo', campo: 'qualificacao', antes, depois: temp.temperatura, porque, trecho: trechoQ });
   if (JA_AVALIOU.has(cartao.etapa)) {
     pulos.push({ oQue: 'qualificacao', porque: `já passou da avaliação (${cartao.etapaNome}): a temperatura da conversa não se aplica` });
   } else if (!VAZIO(atual) && !VAZIO(meu) && atual !== meu) {
     // alguém (SDR, Sofia, outro robô) mudou DEPOIS de mim: a decisão dele vale (dois escritores no mesmo campo = regravação eterna)
     pulos.push({ oQue: 'qualificacao', porque: `alguém mudou para «${atual}» depois que eu gravei «${meu}»: respeito` });
   } else if (VAZIO(atual)) {
-    escreveQ(null, alvoTemp.porque);
-  } else if (atual === alvoTemp.temperatura) {
+    escreveQ(null, temp.porque);
+  } else if (atual === temp.temperatura) {
     // já está certo
-  } else if (!VAZIO(meu) && atual === meu) {
-    escreveQ(atual, `revisão: ${alvoTemp.porque}`); // é a minha e a conversa mudou
-  } else if (alvoTemp.temperatura === 'Quente') {
-    escreveQ(atual, `sobe: ${alvoTemp.porque}`); // de outro escritor, mas a conversa PROVA os três critérios
-  } else if (perdendo && atual === 'Morno') {
-    escreveQ(atual, alvoTemp.porque); // o PERDIDO decidido pela regra exige o cartão frio (a trava segura Morno)
-  } else if (atual === 'Quente' && config.rebaixaQuente) {
-    escreveQ(atual, `desce: ${alvoTemp.porque}`);
+  } else if (temp.temperatura === 'Quente') {
+    escreveQ(atual, `sobe: ${temp.porque}`); // a conversa PROVA os três critérios
   } else if (atual === 'Quente') {
-    pulos.push({ oQue: 'qualificacao', porque: `está Quente e a regra daria ${alvoTemp.temperatura} (${alvoTemp.porque}); não rebaixo sem ordem do João` });
+    // vale também para o Quente que EU gravei: sem isso a rodada seguinte o esfriava e a outra o perdia
+    if (config.rebaixaQuente) escreveQ(atual, `desce: ${temp.porque}`);
+    else pulos.push({ oQue: 'qualificacao', porque: `está Quente e a regra daria ${temp.temperatura} (${temp.porque}); não rebaixo sem ordem do João` });
+  } else if (atual === 'Morno') {
+    pulos.push({ oQue: 'qualificacao', porque: `está Morno e a regra daria ${temp.temperatura} (${temp.porque}); Morno fica Morno: robô não esfria` });
+  } else if (!VAZIO(meu) && atual === meu) {
+    escreveQ(atual, `revisão: ${temp.porque}`); // é a minha e a conversa mudou
   } else {
-    pulos.push({ oQue: 'qualificacao', porque: `já tem «${atual}» de outro escritor; a regra daria ${alvoTemp.temperatura}: só subo para Quente` });
+    pulos.push({ oQue: 'qualificacao', porque: `já tem «${atual}» de outro escritor; a regra daria ${temp.temperatura}: só subo para Quente` });
   }
 
   // ── campos de texto/lista: SÓ preenche vazio, e só com prova ────────────────────────────────────────────────
@@ -419,7 +438,7 @@ export function montarPlano(e: EntradaDoPlano): Plano {
   }
 
   if (etapa) mudancas.push(etapa);
-  return { mudancas, pulos, temperatura: alvoTemp };
+  return { mudancas, pulos, temperatura: temp };
 }
 
 function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pulo[]): MudancaDeEtapa | null {
@@ -451,7 +470,9 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
   // a conversa diz que marcou e a franquia CONFIRMA a consulta: o cartão é do CRM (o `franquia-move` leva a AGENDADO); nada a fechar nem a esperar aqui
   if (fatos.marcou === 'sim' && cartao.consultaNaFranquia === true) return nao('a franquia tem a consulta marcada: o cartão é do CRM, não mexo na etapa');
   // 7. a conversa diz que marcou e a franquia não tem a consulta → CONFERIR NA FRANQUIA
-  if (fatos.marcou === 'sim' && cartao.etapa !== 'ESPERA') {
+  const marcouVale = typeof fatos.marcouEm === 'number' && cal.agora - fatos.marcouEm <= MARCOU_VALE_H * 3600;
+  if (fatos.marcou === 'sim' && !marcouVale) pulos.push({ oQue: 'etapa', porque: `a conversa falou em consulta marcada há mais de ${MARCOU_VALE_H} h (ou sem hora): não mando conferir` });
+  if (fatos.marcou === 'sim' && marcouVale && cartao.etapa !== 'ESPERA') {
     if (cartao.consultaNaFranquia === null) return nao('a conversa diz que marcou, mas não consegui conferir a agenda da franquia agora');
     if (cartao.consultaNaFranquia === false) {
       return { tipo: 'etapa', antes: cartao.etapaNome, depois: 'CONFERIR NA FRANQUIA', alvo: 'CONFERIR', porque: 'a conversa diz que a consulta foi marcada e a franquia não tem consulta por vir', trecho: fatos.trechos.marcou };
@@ -524,6 +545,22 @@ export function achaTrecho(trecho: string | null | undefined, falas: readonly Fa
   return -1;
 }
 
+/**
+ * «Salto de Pirapora», «Salto Grande»: a fala continua o nome depois da cidade que a IA devolveu. Devolve o nome maior ou null.
+ * A pontuação separa («Salto, do lado do centro»); «de SP» é só o estado. Na dúvida é «outra cidade»: Morno, nunca Quente falso.
+ */
+export function nomeQueContinua(cidade: string, falas: readonly FalaDaConversa[]): string | null {
+  const alvo = normalizarTexto(cidade);
+  if (!alvo) return null;
+  const continua = new RegExp(` ${alvo} ((?:de|do|da|das|dos) (?!sp |sao paulo )[a-z0-9]+|grande|veloso|paulista)(?= )`);
+  for (const f of falas)
+    for (const pedaco of f.texto.split(/[.,;:!?()\n/|–—-]+/)) {
+      const achou = continua.exec(` ${normalizarTexto(pedaco)} `);
+      if (achou) return `${alvo} ${achou[1]}`;
+    }
+  return null;
+}
+
 /** O que a IA devolve, antes de conferir. */
 export interface FatosBrutos {
   cidade?: string | null;
@@ -559,10 +596,14 @@ export function conferirFatos(b: FatosBrutos, falas: readonly FalaDaConversa[]):
   const f: Fatos = { ...FATOS_VAZIOS, trechos: {} };
   const corta = (i: number) => doPaciente[i].texto.slice(0, 160);
 
-  // cidade: o nome tem de aparecer por inteiro numa fala do paciente
+  // cidade: o nome tem de aparecer por inteiro numa fala do paciente, e não ser o começo de um nome maior
   if (b.cidade && b.cidade.trim()) {
     const cidade = b.cidade.trim().slice(0, 60);
-    if (aparecePorInteiro(cidade, textoDoPaciente)) {
+    const maior = nomeQueContinua(cidade, doPaciente);
+    if (maior) {
+      f.cidadeIncerta = maior;
+      recusas.push(`cidade «${cidade}»: o paciente escreveu «${maior}», que é outro nome`);
+    } else if (aparecePorInteiro(cidade, textoDoPaciente)) {
       f.cidade = cidade;
       const i = achaTrecho(b.trecho_cidade, doPaciente);
       if (i >= 0) f.trechos.cidade = corta(i);
@@ -607,8 +648,15 @@ export function conferirFatos(b: FatosBrutos, falas: readonly FalaDaConversa[]):
   // «marcou»: a frase pode ser do paciente OU da clínica (é ela quem costuma dizer «ficou agendado para quinta, 15h»)
   if (simNaoSei(b.marcou) === 'sim') {
     const iM = achaTrecho(b.trecho_marcou, falas);
-    if (iM >= 0) {
+    const caiu = iM >= 0 && falas.some((x, i) => {
+      const t = normalizarTexto(x.texto);
+      if (x.autor === 'PACIENTE') return i >= iM && PACIENTE_DESMARCOU.test(t);
+      return i > iM && CLINICA_DESMARCOU.test(t);
+    });
+    if (caiu) recusas.push('«marcou» superado: a conversa fala em desmarcar ou remarcar depois');
+    else if (iM >= 0) {
       f.marcou = 'sim';
+      f.marcouEm = falas[iM].em ?? null;
       f.trechos.marcou = falas[iM].texto.slice(0, 160);
     } else recusas.push('«marcou» sem frase da conversa que o prove');
   }

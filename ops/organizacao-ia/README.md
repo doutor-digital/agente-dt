@@ -91,3 +91,10 @@ Não são «regra» e ficam em variável de ambiente (ajuste sem mexer em regra)
 
 - **Parar:** chave `'desligado'` (30 s). Nada do que ela já gravou volta sozinho: está no diário (`plano` = antes → depois; `aplicado` = o que entrou). Cartão movido por engano volta à mão ou por script a partir do diário.
 - **Tabela:** nunca apagada pela automação. `DROP TABLE organizacao_ia_registros;` só se a automação nunca rodou.
+
+## Decisões de 28/12 e ajustes da revisão
+
+- Só o **Frio** parado vai a PERDIDO. Quente e Morno (de qualquer escritor, inclusive o que a própria automação gravou) não são perdidos nem esfriados; Quente só desce com `rebaixa_quente`.
+- «marcou» vale por 72 h e cai se a conversa falar em desmarcar/remarcar depois. Unidade sem o CRM da franquia: não move para CONFERIR.
+- Relatório no grupo da secretária: chave `organizacao-ia-relatorio` (nasce desligada), grupo em `grupo_relatorio` (Salto preenchido; Tatuí vazio), envio por `ORGANIZACAO_IA_RELATORIO_EVOLUTION_URL` (+ `_HEADER`/`_VALUE`, com queda para `EVOLUTION_ALERT_*`).
+- Campo ⌂ Cidade de Tatuí: `node ops/organizacao-ia/campo-cidade-tatui.mjs` (mede) e `... criar` (cria). O código acha o campo pelo nome. Depois de criado, os outros robôs que gravam ⌂ Cidade por nome também passam a gravá-lo em Tatuí.

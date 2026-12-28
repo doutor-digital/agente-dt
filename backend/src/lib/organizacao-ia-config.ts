@@ -51,11 +51,13 @@ export interface ConfigDaUnidade {
   motivos: { naoInteragiu: string; naoDeuContinuidade: string; semCondicoes: string; planoDeSaude: string };
   /** as opções do ⊘ Motivo da espera */
   motivosDaEspera: { vaiDecidir: string; financeiro: string };
+  /** grupo de WhatsApp da secretária (…@g.us) para o relatório de ajustes; OPCIONAL: sem ele nada é enviado */
+  grupoDoRelatorio: string | null;
 }
 
 /** As SUGESTÕES enviadas à Dra. Luana. Tatuí: lista de cidades vazia, à espera dela. Só para o arquivo de parâmetros e para teste. */
 export const SUGESTOES_DA_UNIDADE: Readonly<Record<string, ConfigDaUnidade>> = {
-  'doutor-hernia-salto': sugestao(['Salto', 'Itu', 'Indaiatuba', 'Itupeva']),
+  'doutor-hernia-salto': { ...sugestao(['Salto', 'Itu', 'Indaiatuba', 'Itupeva']), grupoDoRelatorio: '120363415681041746@g.us' },
   'doutor-hernia-tatui': sugestao([]),
 };
 
@@ -76,6 +78,7 @@ function sugestao(cidades: string[]): ConfigDaUnidade {
     regraPlano: 'perdido',
     motivos: { naoInteragiu: 'Não interagiu', naoDeuContinuidade: 'Não deu continuidade ao atendimento', semCondicoes: 'Sem condições financeira', planoDeSaude: 'Plano de Saúde' },
     motivosDaEspera: { vaiDecidir: 'Vai decidir', financeiro: 'Financeiro agora não' },
+    grupoDoRelatorio: null,
   };
 }
 
@@ -106,6 +109,7 @@ export const CHAVES_DOS_PARAMETROS: ReadonlyArray<{ chave: string; oQueE: string
   { chave: 'motivo_plano_de_saude', oQueE: 'idem, para só plano de saúde.' },
   { chave: 'espera_vai_decidir', oQueE: 'opção do ⊘ Motivo da espera para «vou pensar / ver com a família».' },
   { chave: 'espera_financeiro', oQueE: 'opção do ⊘ Motivo da espera para «sem dinheiro agora, vou me organizar».' },
+  { chave: 'grupo_relatorio', oQueE: 'opcional: grupo da secretária (…@g.us) que recebe o relatório de ajustes; null = ninguém. Só envia com a chave «organizacao-ia-relatorio» ligada.' },
 ];
 
 export type ResultadoDaConfig = { ok: true; config: ConfigDaUnidade } | { ok: false; motivo: string };
@@ -152,6 +156,8 @@ export function lerParametros(j: Bruto): { config: ConfigDaUnidade; problemas: s
   else if (j.hora_varredura_final === null) hora = null;
   else if (typeof j.hora_varredura_final === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(j.hora_varredura_final)) hora = j.hora_varredura_final;
   else problemas.push('«hora_varredura_final»: «HH:MM» (00:00 a 23:59) ou null');
+  const grupo = j.grupo_relatorio ?? null;
+  if (grupo !== null && !(typeof grupo === 'string' && /^\d+(-\d+)?@g\.us$/.test(grupo))) problemas.push('«grupo_relatorio»: id de grupo «…@g.us» ou null');
   const config: ConfigDaUnidade = {
     ...base,
     cidades: lista('cidades'),
@@ -169,6 +175,7 @@ export function lerParametros(j: Bruto): { config: ConfigDaUnidade; problemas: s
     regraPlano: opcao('so_plano_de_saude', ['perdido', 'nada'] as const),
     motivos: { naoInteragiu: texto('motivo_nao_interagiu'), naoDeuContinuidade: texto('motivo_nao_deu_continuidade'), semCondicoes: texto('motivo_sem_condicoes'), planoDeSaude: texto('motivo_plano_de_saude') },
     motivosDaEspera: { vaiDecidir: texto('espera_vai_decidir'), financeiro: texto('espera_financeiro') },
+    grupoDoRelatorio: typeof grupo === 'string' ? grupo : null,
   };
   return { config, problemas };
 }
@@ -197,6 +204,7 @@ export function parametrosDe(c: ConfigDaUnidade, confirmados: boolean): Bruto {
     motivo_plano_de_saude: c.motivos.planoDeSaude,
     espera_vai_decidir: c.motivosDaEspera.vaiDecidir,
     espera_financeiro: c.motivosDaEspera.financeiro,
+    grupo_relatorio: c.grupoDoRelatorio,
   };
 }
 
