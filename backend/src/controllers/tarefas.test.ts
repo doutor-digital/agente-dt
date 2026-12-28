@@ -151,7 +151,9 @@ const PERFIS: Record<string, { id: number; name: string; email: string; accounts
   'tok-agente': { id: 7, name: 'Ana Souza', email: 'ana@clinica.com', accounts: [{ id: 1, role: 'agent' }] },
   'tok-dd': { id: 9, name: 'Suzanne', email: 'suzanne.mychelly1@gmail.com', accounts: [{ id: 1, role: 'administrator' }] },
 };
-const INBOX_DA_CONVERSA: Record<number, number> = { 40: 3, 41: 2, 50: 9, 60: 4 };
+const INBOX_DA_CONVERSA: Record<number, number> = { 40: 3, 41: 2, 50: 9, 60: 4, 70: 3 };
+// a 70 é o histórico copiado da Kapso na virada: na mesma caixa de envio, resolvida e com a marca
+const EXTRAS_DA_CONVERSA: Record<number, Record<string, unknown>> = { 70: { status: 'resolved', labels: ['historico'], additional_attributes: { meta_conversation_id: 'kapso:5594999990000' } } };
 let chamadas: string[] = [];
 let ultimaMensagemEm: number | null = null;
 let membrosFalham = false;
@@ -176,7 +178,7 @@ function chatwootDeMentira() {
     const conv = /\/conversations\/(\d+)$/.exec(u.pathname);
     if (conv) {
       const inbox = INBOX_DA_CONVERSA[Number(conv[1])];
-      return inbox ? resp(200, { id: Number(conv[1]), inbox_id: inbox, labels: [], meta: { sender: { id: 55, name: 'Maria Silva', phone_number: '+5594999990000' } }, custom_attributes: {}, created_at: 1760000000 }) : resp(404, { error: 'nao' });
+      return inbox ? resp(200, { id: Number(conv[1]), inbox_id: inbox, labels: [], meta: { sender: { id: 55, name: 'Maria Silva', phone_number: '+5594999990000' } }, custom_attributes: {}, created_at: 1760000000, ...EXTRAS_DA_CONVERSA[Number(conv[1])] }) : resp(404, { error: 'nao' });
     }
     if (/\/conversations\/\d+\/messages$/.test(u.pathname)) return resp(200, { payload: ultimaMensagemEm ? [{ id: 5, message_type: 0, created_at: Math.floor(ultimaMensagemEm / 1000) }] : [] });
     if (/\/contacts\/search$/.test(u.pathname)) return resp(200, { payload: [{ id: 55, name: 'Maria Silva', phone_number: '+5594999990000' }, { id: 56, name: '', phone_number: '' }] });
@@ -366,6 +368,7 @@ test('o que o servidor recusa antes de gravar: horário que passou, data torta, 
     ['mensagem vazia', { texto: '   ' }, 422, /escreva a mensagem ou escolha um modelo/],
     ['outra clínica (caixa 9)', { conversaId: 50 }, 403, /não é de uma caixa desta unidade/],
     ['histórico (caixa 4: nem é caixa de envio da unidade)', { conversaId: 60 }, 403, /não é de uma caixa desta unidade/],
+    ['conversa copiada na virada', { conversaId: 70 }, 422, /histórico antigo do WhatsApp/],
     ['conversa que não existe', { conversaId: 999 }, 404, /não tem acesso/],
     ['ligação com modelo', { tipo: 'ligacao', modelo: { nome: 'parau_retorno', idioma: 'pt_BR', variaveis: ['primeiroNome'] } }, 422, /só mensagem usa modelo/],
     ['tipo inventado', { tipo: 'whatsapp-em-massa' }, 400, /pedido inválido/],

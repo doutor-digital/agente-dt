@@ -76,6 +76,11 @@ describe('achar a conversa (só a unidade do token)', () => {
     assert.equal(await conversaDaUnidade(c, CAIXAS, -1), null);
     assert.equal(await conversaDaUnidade(c, CAIXAS, Number.NaN), null);
   });
+  it('conversaDaUnidade: o histórico copiado da Kapso na virada não recebe escrita (pausa, sinal)', async () => {
+    const copia = conv(40, 3, { status: 'resolved', labels: ['historico'], additional_attributes: { meta_conversation_id: 'kapso:5594984325883' } } as Partial<ConversaCw>);
+    const so = crmDeMentira([{ id: 1, name: 'Maria da Silva', phone_number: '+5594984325883', conversas: [copia] }]);
+    assert.equal(await conversaDaUnidade(so, CAIXAS, 40), null);
+  });
 });
 
 describe('o cartão', () => {

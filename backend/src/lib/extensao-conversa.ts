@@ -122,12 +122,12 @@ export async function acharPorNome(porta: PortaDoCrm, caixas: Caixas, nome: stri
 
 /**
  * A conversa PEDIDA por id, só se for de uma caixa da unidade do token. É a porta de TODA escrita (pausa, sinal): id de outra clínica, de
- * caixa de histórico ou inexistente dá `null` — a rota responde 404 igual nos três casos.
+ * caixa de histórico, conversa copiada da Kapso na virada ou inexistente dá `null` — a rota responde 404 igual nos três casos.
  */
 export async function conversaDaUnidade(porta: PortaDoCrm, caixas: Caixas, id: number): Promise<ConversaCw | null> {
   if (!Number.isInteger(id) || id <= 0) return null;
   const c = await porta.conversa(id);
-  return c && caixas.vale.has(Number(c.inbox_id)) ? c : null;
+  return c && caixas.vale.has(Number(c.inbox_id)) && !ehHistoricoArquivadoDaKapso(c) ? c : null;
 }
 
 const texto = (v: unknown, max = 80): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
