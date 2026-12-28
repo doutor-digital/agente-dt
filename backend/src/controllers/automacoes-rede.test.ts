@@ -73,7 +73,8 @@ test('o tamanho da resposta com 34 unidades fica pequeno (a primeira versão rep
   const tamanho = (x: unknown) => Buffer.byteLength(JSON.stringify(x));
   // o que cresce com as unidades (matriz + autores) é pequeno; o grosso é o TEXTO do catálogo, que vai uma vez só
   assert.ok(tamanho({ e: v.estados, m: v.mudancas, u: v.unidades }) < 60_000, `matriz de ${tamanho(v.estados)} + mudanças de ${tamanho(v.mudancas)} bytes`);
-  assert.ok(tamanho(v) < 400_000, `resposta de ${tamanho(v)} bytes`);
+  // o teto é contra a repetição (~1 MB), não contra automação nova: o texto do catálogo cresce a cada uma (404 kB em 28/12/2026)
+  assert.ok(tamanho(v) < 450_000, `resposta de ${tamanho(v)} bytes`);
 });
 
 test('o estado de cada célula é EXATAMENTE o de panoramaDaUnidade (a regra da tela por unidade), inclusive o padrão do catálogo e o «fora»', () => {
