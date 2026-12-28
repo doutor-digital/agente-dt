@@ -1017,6 +1017,44 @@ export class KommoClient {
     return out;
   }
 
+  /**
+   * Quais cartões tiveram mensagem de chat desde `desdeUnix`, com a hora da última de cada lado (UMA consulta de eventos da conta,
+   * sem filtrar por contato). Só leitura. LANÇA se o Kommo falhar ou se passar de `maxPaginas` (leitura pela metade nunca vira «sem
+   * mensagem nova»): quem chama precisa de lista completa para dizer que uma conversa não mudou.
+   */
+  async leadsComMensagemDesde(desdeUnix: number, maxPaginas = 60): Promise<Map<number, { entradaEm: number; saidaEm: number }>> {
+    const out = new Map<number, { entradaEm: number; saidaEm: number }>();
+    for (let page = 1; ; page++) {
+      if (page > maxPaginas) throw new Error(`leadsComMensagemDesde: mais de ${maxPaginas} páginas de eventos — leitura incompleta`);
+      try {
+        const { data, status } = await this.http.get<
+          { _embedded?: { events?: Array<{ type?: string; entity_id?: number; entity_type?: string; created_at?: number }> } } | ''
+        >('/events', {
+          params: {
+            'filter[type]': ['incoming_chat_message', 'outgoing_chat_message'],
+            'filter[created_at][from]': desdeUnix,
+            limit: 100,
+            page,
+          },
+          semFreio: true,
+        });
+        if (status === 204 || !data) break;
+        const evs = data._embedded?.events ?? [];
+        for (const e of evs) {
+          if (e.entity_type !== 'lead' || typeof e.entity_id !== 'number' || typeof e.created_at !== 'number') continue;
+          const at = out.get(e.entity_id) ?? { entradaEm: 0, saidaEm: 0 };
+          if (e.type === 'incoming_chat_message') at.entradaEm = Math.max(at.entradaEm, e.created_at);
+          else at.saidaEm = Math.max(at.saidaEm, e.created_at);
+          out.set(e.entity_id, at);
+        }
+        if (evs.length < 100) break;
+      } catch (err) {
+        wrapAxiosError(err, `leadsComMensagemDesde(p${page})`);
+      }
+    }
+    return out;
+  }
+
   /** Modelos de mensagem da conta, com o status de aprovação na Meta. */
   async listChatTemplates(maxPaginas = 4): Promise<KommoChatTemplate[]> {
     const out: KommoChatTemplate[] = [];
