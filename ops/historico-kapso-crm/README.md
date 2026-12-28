@@ -7,16 +7,25 @@ o que é **anterior à virada** para a caixa, sem disparar nada. 1ª vez: Impera
 Roda no **hospedeiro da VPS do CRM** (`python3`, só biblioteca padrão). Nunca dentro do `ddagent_agent` nem do `chatwoot_rails`.
 
 ```bash
-mkdir -m 700 -p /root/hist-<unidade>
-docker exec $(docker ps -q -f name=ddagent_agent) printenv KAPSO_API_KEY > /root/hist-<unidade>/.k; chmod 600 /root/hist-<unidade>/.k
-S=importar_historico_kapso.py; A="--pnid <phone_number_id> --pasta /root/hist-<unidade> --chave-arquivo /root/hist-<unidade>/.k"
-python3 $S baixar $A                                                   # cache jsonl (600) de TODAS as mensagens do número
-python3 $S medir  $A --corte 2026-12-23T15:50:00-03:00                 # conta o que entraria
-python3 $S gravar $A --corte ... --conta 6 --caixa 12 --seco           # roda tudo e dá ROLLBACK (prova sem gravar)
-python3 $S gravar $A --corte ... --conta 6 --caixa 12 --so-telefone 5599XXXXXXXX   # teste em 1 contato
-python3 $S gravar $A --corte ... --conta 6 --caixa 12                  # tudo
-python3 $S desfazer-sql --conta 6 --caixa 12                           # só IMPRIME o SQL de desfazer
+S=importar_historico_kapso.py; U="--unidade maraba"        # imperatriz | maraba | balsas | rioverde | araguaina | acailandia
+mkdir -m 700 -p /root/hist-mar                             # a pasta da unidade (tabela UNIDADES no script)
+docker exec $(docker ps -q -f name=ddagent_agent) printenv KAPSO_API_KEY > /root/hist-mar/.k; chmod 600 /root/hist-mar/.k
+python3 $S baixar $U                                       # cache jsonl (600) de TODAS as mensagens do número
+python3 $S medir  $U --corte <instante em que a caixa entrou no ar, com fuso>
+python3 $S gravar $U --corte ... --caixa X --seco          # roda tudo e dá ROLLBACK
+python3 $S gravar $U --corte ... --caixa X --so-telefone 55XXXXXXXXXXX   # teste em 1 contato
+python3 $S gravar $U --corte ... --caixa X                 # tudo
+bash prova-silencio.sh /root/hist-mar <pnid> <conta> X <T0 = hora do gravar> https://<domínio do CRM da clínica>
+python3 $S desfazer-sql --conta C --caixa X                # só IMPRIME o SQL de desfazer
 ```
+
+## Antes do `gravar`
+
+1. **PR #918 publicado** (a Sofia e as varreduras do agente ignoram o histórico copiado).
+2. **A caixa existe** e é a do número (o script confere a conta e o `phone_number_id` e recusa caixa errada).
+3. **O sync da coexistência terminou**: `baixar` duas vezes, com intervalo, e a contagem não muda. Se mensagens antigas chegarem
+   depois do `gravar`, a re-rodada é recusada (entrariam fora de ordem): `desfazer-sql` e `gravar` de novo.
+4. `<pasta>/.token` (600) para a prova de silêncio conferir a tela.
 
 ## Por que nada dispara
 
@@ -49,4 +58,4 @@ python3 $S desfazer-sql --conta 6 --caixa 12                           # só IMP
 
 - `inboxes.lock_to_single_conversation` da caixa (com trava, o contact_inbox próprio é obrigatório — já é o padrão).
 - Anote contagens e ids máximos da conta (backup; a importação só INSERE, não altera linha existente).
-- Teste em 1 contato com bastante histórico, confira na tela e prove 0 evento/0 envio (log do agente e `chatwoot_regua_disparo`).
+- Teste em 1 contato com bastante histórico, confira na tela e rode `prova-silencio.sh`.

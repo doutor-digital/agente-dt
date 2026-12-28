@@ -14,6 +14,8 @@ Roda no HOSPEDEIRO da VPS do CRM (python3, só biblioteca padrão). Dado de paci
   gravar        --pnid P --pasta D --corte ISO --conta C --caixa X [--so-telefone T] [--limite N] [--seco]
   desfazer-sql  --conta C --caixa X [--marca M]         só IMPRIME o SQL de desfazer (não executa)
 
+--unidade NOME preenche pnid, conta, pasta, chave e marca (tabela UNIDADES). Caixa e corte vão sempre na linha de comando.
+
 Regras (ver README.md):
 - Só entra mensagem ANTES de --corte (instante da virada). Mensagem cujo wamid já está na caixa é pulada (idempotente).
 - Uma conversa RESOLVIDA por telefone, etiqueta `historico`, marca additional_attributes.importado=<marca> e
@@ -30,6 +32,16 @@ from datetime import datetime, timezone
 
 API = 'https://api.kapso.ai/platform/v1/whatsapp/messages'
 MARCA_PADRAO = 'kapso_history_20261228'
+
+# viradas de 28/12/2026. A caixa e o corte (instante em que a caixa entrou no ar) NÃO ficam aqui: só existem na hora da virada.
+UNIDADES = {
+    'imperatriz': dict(pnid='1192220830640227', conta=6, pasta='/root/hist-itz'),
+    'maraba': dict(pnid='1151492601378435', conta=9, pasta='/root/hist-mar'),
+    'balsas': dict(pnid='348263228374052', conta=10, pasta='/root/hist-bal'),
+    'rioverde': dict(pnid='555947407590827', conta=12, pasta='/root/hist-rvd'),
+    'araguaina': dict(pnid='1026929300507198', conta=13, pasta='/root/hist-ara'),
+    'acailandia': dict(pnid='932240156628996', conta=8, pasta='/root/hist-aca'),
+}
 
 
 def cache_de(pasta, pnid):
@@ -178,12 +190,14 @@ def medir(a):
     por, pulos, tipos, origens = ler(a, corte_de(a.corte))
     msgs = [m for v in por.values() for m in v]
     if not msgs:
-        print('NADA antes do corte'); return
+        print(f'NADA antes do corte; pulos {dict(pulos)}'); return
     tss = [m['ts'] for m in msgs]
     tam = sorted(len(v) for v in por.values())
     print(json.dumps(dict(conversas=len(por), mensagens=len(msgs), recebidas=sum(m['entrada'] for m in msgs),
                           de=utc(min(tss)), ate=utc(max(tss)), tipos=dict(tipos), origens=dict(origens), pulos=dict(pulos),
                           msgs_por_conversa=dict(mediana=tam[len(tam) // 2], maior=tam[-1]),
+                          sem_telefone=sum(1 for v in por.values() if not v[0]['tel']),
+                          sem_telefone_e_sem_nome=sum(1 for v in por.values() if not v[0]['tel'] and not any(m['nome'] for m in v)),
                           por_mes=dict(sorted(Counter(utc(t)[:7] for t in tss).items()))), ensure_ascii=False, indent=1))
 
 
@@ -193,6 +207,23 @@ BEGIN;
 CREATE TEMP TABLE kh (wamid text, chave text, v1 text, v2 text, bsuid text, nome text, entrada boolean, conteudo text, em timestamp, origem text) ON COMMIT DROP;
 COPY kh FROM STDIN WITH (FORMAT csv);
 {dados}\.
+-- travas: a caixa tem de ser desta conta e deste número, e não pode ter conversa mais velha que o corte
+DO $travas$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM inboxes WHERE id = {caixa} AND account_id = {conta}) THEN
+    RAISE EXCEPTION 'TRAVA: a caixa {caixa} não é da conta {conta}';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM inboxes i JOIN channel_whatsapp w ON w.id = i.channel_id AND i.channel_type = 'Channel::Whatsapp'
+                 WHERE i.id = {caixa} AND w.provider_config->>'phone_number_id' = '{pnid}') THEN
+    RAISE EXCEPTION 'TRAVA: a caixa {caixa} não é a caixa WhatsApp do número {pnid}';
+  END IF;
+  -- as varreduras do agente param na 1ª página só de histórico (PR #918): conversa mais velha que o histórico ficaria escondida delas
+  IF EXISTS (SELECT 1 FROM conversations WHERE account_id = {conta} AND inbox_id = {caixa} AND last_activity_at < '{corte}'
+             AND coalesce(additional_attributes->>'importado', '') <> '{marca}') THEN
+    RAISE EXCEPTION 'TRAVA: a caixa {caixa} tem conversa (não importada) parada desde antes do corte';
+  END IF;
+END
+$travas$;
 -- idempotência: wamid que já está na caixa (de rodada anterior OU da caixa viva) não entra de novo
 DELETE FROM kh WHERE EXISTS (SELECT 1 FROM messages m WHERE m.inbox_id = {caixa} AND m.source_id = kh.wamid);
 CREATE TEMP TABLE kc ON COMMIT DROP AS
@@ -211,7 +242,9 @@ UPDATE kc SET contact_id = (SELECT min(c.id) FROM contacts c WHERE c.account_id 
 -- só cria contato quem não existe em lugar nenhum
 WITH ins AS (
   INSERT INTO contacts (name, phone_number, account_id, created_at, updated_at, additional_attributes, custom_attributes, contact_type, last_activity_at)
-  SELECT CASE WHEN kc.nome <> '' AND kc.nome !~ '^[0-9+ ]+$' THEN kc.nome ELSE '+' || kc.v1 END,
+  SELECT CASE WHEN kc.nome <> '' AND kc.nome !~ '^[0-9+ ]+$' THEN kc.nome
+              WHEN kc.v1 <> '' THEN '+' || kc.v1
+              ELSE 'WhatsApp sem número (' || right(kc.chave, 4) || ')' END,
          NULLIF('+' || kc.v1, '+'), {conta}, now(), now(),
          jsonb_build_object('importado', '{marca}', 'kapso_hist_chave', kc.chave), '{{}}'::jsonb, 1, kc.ultima
   FROM kc WHERE kc.contact_id IS NULL
@@ -237,6 +270,16 @@ WITH ins AS (
   FROM kc WHERE kc.conv_id IS NULL
   RETURNING id, additional_attributes->>'kapso_hist_chave' AS chave)
 UPDATE kc SET conv_id = ins.id, conversa_nova = true FROM ins WHERE ins.chave = kc.chave;
+-- o Chatwoot rola a conversa para trás por «id menor» em ordem de data: mensagem mais VELHA inserida depois (id maior) some da rolagem.
+-- Re-rodada que traria isso é recusada: desfazer-sql e gravar de novo, inteiro.
+DO $ordem$
+BEGIN
+  IF EXISTS (SELECT 1 FROM kh JOIN kc USING (chave) WHERE NOT kc.conversa_nova
+             AND kh.em < (SELECT max(m.created_at) FROM messages m WHERE m.conversation_id = kc.conv_id)) THEN
+    RAISE EXCEPTION 'TRAVA: chegaram mensagens mais antigas que as já importadas (o sync não tinha terminado). Rode desfazer-sql e depois gravar de novo';
+  END IF;
+END
+$ordem$;
 -- conversa que já existia (re-rodada) só avança a última atividade se ninguém a reabriu
 UPDATE conversations c SET last_activity_at = kc.ultima FROM kc
   WHERE c.id = kc.conv_id AND NOT kc.conversa_nova AND c.status = 1 AND c.last_activity_at < kc.ultima;
@@ -277,6 +320,7 @@ def gravar(a):
                 conteudo = conteudo.replace('\\.', '\\ .')
             w.writerow([m['wamid'], c, v1, v2, m['bsuid'], m['nome'], 't' if m['entrada'] else 'f', conteudo, utc(m['ts']), m['origem']])
     sql = SQL.format(dados=buf.getvalue(), conta=int(a.conta), caixa=int(a.caixa), marca=a.marca.replace("'", ''),
+                     pnid=str(int(a.pnid)), corte=utc(corte_de(a.corte)),
                      fim='ROLLBACK' if a.seco else 'COMMIT')
     print(f'{"SECO (ROLLBACK no fim)" if a.seco else "GRAVANDO"}: {len(chaves)} conversa(s), {sum(len(por[c]) for c in chaves)} mensagem(ns) lidas; pulos {dict(pulos)}', flush=True)
     pg = subprocess.run(['docker', 'ps', '-q', '-f', 'name=chatwoot_postgres'], capture_output=True, text=True).stdout.split()[0]
@@ -311,13 +355,26 @@ COMMIT;""")
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('acao', choices=['baixar', 'medir', 'gravar', 'desfazer-sql'])
+    p.add_argument('--unidade', choices=sorted(UNIDADES))
     p.add_argument('--pnid'); p.add_argument('--pasta'); p.add_argument('--corte', help='ISO com fuso, ex. 2026-12-23T15:50:00-03:00')
     p.add_argument('--conta'); p.add_argument('--caixa'); p.add_argument('--marca', default=MARCA_PADRAO)
-    p.add_argument('--chave-arquivo', default='/root/hist-itz/.k'); p.add_argument('--so-telefone'); p.add_argument('--limite', type=int)
+    p.add_argument('--chave-arquivo', help='padrão: <pasta>/.k'); p.add_argument('--so-telefone'); p.add_argument('--limite', type=int)
     p.add_argument('--seco', action='store_true')
     a = p.parse_args()
-    if a.acao == 'gravar' and not (a.conta and a.caixa and a.corte):
-        sys.exit('gravar exige --conta --caixa --corte')
+    if a.unidade:
+        u = UNIDADES[a.unidade]
+        for campo in ('pnid', 'conta', 'pasta'):
+            dado = getattr(a, campo)
+            if dado is not None and str(dado) != str(u[campo]):
+                sys.exit(f'--{campo} {dado} não bate com --unidade {a.unidade} ({u[campo]})')
+            setattr(a, campo, u[campo])
+    if a.acao == 'gravar' and not (a.pnid and a.pasta and a.conta and a.caixa and a.corte):
+        sys.exit('gravar exige --conta --caixa --corte (e --unidade, ou --pnid --pasta)')
+    if a.acao in ('baixar', 'medir') and not (a.pnid and a.pasta):
+        sys.exit(f'{a.acao} exige --unidade, ou --pnid --pasta')
+    if a.acao == 'medir' and not a.corte:
+        sys.exit('medir exige --corte')
+    a.chave_arquivo = a.chave_arquivo or os.path.join(a.pasta or '', '.k')
     if a.corte and datetime.fromisoformat(a.corte).tzinfo is None:
         sys.exit('--corte precisa do fuso (ex. -03:00)')
     {'baixar': baixar, 'medir': medir, 'gravar': gravar, 'desfazer-sql': desfazer_sql}[a.acao](a)
