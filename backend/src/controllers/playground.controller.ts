@@ -531,6 +531,7 @@ operador revisar.`;
       travaDaResposta: opts.travaDaResposta,
       invocar: criarInvocadorDoCrm({
         frente: frenteDoCrm,
+        slug: unit.slug,
         modeloDaUnidade: model,
         nomeDoModeloDaUnidade: modelName,
         tools,

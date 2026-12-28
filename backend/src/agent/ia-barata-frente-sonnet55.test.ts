@@ -23,6 +23,7 @@ const {
   frenteLigadaNaUnidade,
   frenteLigadaNoCrm,
   iaBarataNaFrenteEstado,
+  limpezaDaFrente,
   limpezaDoHistorico,
   limparRaciocinioParaAUnidade,
   semRaciocinioDaFrente,
@@ -56,12 +57,11 @@ test('chave de janeiro desligada: 5.5 desliga a frente, unidade nova não tem fr
   comChaves(`${ARAGUAINA},${TATUI},${IMPERATRIZ}`, '', () => {
     assert.equal(frenteLigadaNaUnidade(ARAGUAINA, true, S5), true);
     assert.equal(frenteLigadaNaUnidade(ARAGUAINA, true, S55), false);
-    assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, true, S55), false);
     assert.equal(iaBarataNaFrenteEstado(TATUI), 'desligado');
     assert.equal(frenteLigadaNaUnidade(TATUI, true, S5), false);
-    assert.equal(limparRaciocinioParaAUnidade(TATUI, true, S5), false);
     assert.equal(frenteLigadaNoCrm(IMPERATRIZ, true, S5), false);
     assert.equal(frenteBloqueadaPeloModelo(ARAGUAINA, true, S55, 'kommo'), true);
+    assert.equal(frenteHaikuLigadaNaUnidade(ARAGUAINA, true, S55), false);
   });
 });
 
@@ -128,6 +128,7 @@ async function historico(): Promise<BaseMessage[]> {
   ];
 }
 
+process.env.IA_BARATA_FRENTE_SONNET55_SLUGS = 'doutor-hernia-araguaina';
 const assinaturas = (corpo: unknown) => [...JSON.stringify(corpo).matchAll(/assinatura-([a-z-]+)/g)].map((x) => x[1]);
 const blocos = (corpo: { messages: Array<{ content: unknown }> }, tipo: string) =>
   corpo.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => (b as { type: string }).type === tipo);
@@ -136,7 +137,7 @@ test('o que vai ao Sonnet 5.5: between_tools, só o raciocínio DELE no turno at
   const h = await historico();
   const antes = JSON.stringify(h);
   const principal = modeloDeMentira(S55, [{ type: 'text', text: 'ok' }]);
-  await semRaciocinioDaFrente(principal.modelo as never, limpezaDoHistorico(S55)).invoke(h);
+  await semRaciocinioDaFrente(principal.modelo as never, limpezaDoHistorico(ARAGUAINA, S55)).invoke(h);
   const corpo = principal.corpos[0]!;
   assert.deepEqual(corpo.thinking, { type: 'between_tools' });
   assert.deepEqual(assinaturas(corpo), ['principal-agora']);
@@ -147,12 +148,12 @@ test('o que vai ao Sonnet 5.5: between_tools, só o raciocínio DELE no turno at
 
 test('o que vai à frente com o 5.5 na unidade: só o raciocínio dela no turno atual', async () => {
   const frente = modeloDeMentira(HAIKU, [{ type: 'text', text: 'ok' }]);
-  await semRaciocinioDaFrente(frente.modelo as never, limpezaDoHistorico(S55, HAIKU)).invoke(await historico());
+  await semRaciocinioDaFrente(frente.modelo as never, limpezaDaFrente(ARAGUAINA)).invoke(await historico());
   assert.deepEqual(assinaturas(frente.corpos[0]), ['haiku-agora']);
 });
 
 test('com o Sonnet 5 na unidade a limpeza é a de sempre: sai todo raciocínio', async () => {
-  const limpo = limpezaDoHistorico(S5)(await historico());
+  const limpo = limpezaDoHistorico(ARAGUAINA, S5)(await historico());
   assert.deepEqual(assinaturas(limpo.map((m) => m.content)), []);
 });
 
@@ -166,4 +167,28 @@ test('o nome do modelo tem de ser o mesmo: claude-sonnet-5 não herda o bloco do
 test('custo em llm_calls: cada modelo pelo seu preço (5.5 lê o cache a 0,05×; Haiku 5.5 a US$ 0,10/0,50)', () => {
   assert.equal(calculateCost(S55, 10_000, 1_000, 8_000), 0.0148);
   assert.equal(calculateCost(HAIKU, 10_000, 1_000, 8_000), 0.00078);
+});
+
+test('chave desligada no Salto (já no 5.5, sem frente): o histórico vai intacto, na mesma referência', async () => {
+  const h = [new HumanMessage('turno 1'), ...(await voltaComFerramenta(S55, 'a')), new HumanMessage('turno 2')];
+  comChaves('', '', () => assert.equal(limpezaDoHistorico('doutor-hernia-salto', S55)(h), h));
+});
+
+test('chave desligada DEPOIS de a conversa passar pela frente: o raciocínio do Haiku continua sem ir ao 5.5 nem o do 5.5 ao Haiku', async () => {
+  const h = await historico();
+  comChaves('', '', () => {
+    for (const slug of [ARAGUAINA, TATUI]) {
+      assert.equal(limparRaciocinioParaAUnidade(slug, true, S55), true, slug);
+      assert.deepEqual(assinaturas(limpezaDoHistorico(slug, S55)(h).map((m) => m.content)), ['principal-agora'], slug);
+      assert.deepEqual(assinaturas(limpezaDaFrente(slug)(h).map((m) => m.content)), ['haiku-agora'], `${slug}: inclusive depois de voltar ao Sonnet 5`);
+    }
+  });
+});
+
+test('a chave não liga a frente num canal que ninguém pediu', () => {
+  comChaves('*', '*', () => {
+    assert.equal(frenteLigadaNoCrm(ARAGUAINA, true, S55), false, 'Araguaína é só Kommo');
+    assert.equal(frenteLigadaNaUnidade('doutor-hernia-parauapebas', true, S55), false, 'Parauapebas é só CRM');
+    assert.equal(frenteLigadaNoCrm(TATUI, true, S55), false, 'Tatuí é só Kommo');
+  });
 });

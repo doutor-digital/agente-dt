@@ -1580,7 +1580,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     nome: 'IA barata na frente também com o Sonnet 5.5 (troca de janeiro)',
     resumo: 'Deixa a IA mais barata continuar na frente quando a IA principal da unidade passar para a versão nova (Sonnet 5.5).',
     oQueFaz: 'A frente continua valendo com a unidade no Sonnet 5.5 (sem a chave, o 5.5 a desliga) e passa a poder ser ligada nas unidades que não a tinham.',
-    pegadinha: 'Só a partir de 01/01/2027. Não liga a frente nem troca modelo. Ligar 1 minuto antes de trocar o modelo; para voltar ao Sonnet 5, DEIXAR ligada. Imperatriz passa a ter a frente no CRM.',
+    pegadinha: 'Só a partir de 01/01/2027. Não liga a frente nem troca modelo. Ligar 1 minuto antes de trocar o modelo; para voltar ao Sonnet 5, DEIXAR ligada. Imperatriz passa a ter a frente no CRM. As unidades novas exigem esta chave.',
     risco: 'comportamento',
     temSeco: false,
     quandoVazio: 'desligado',

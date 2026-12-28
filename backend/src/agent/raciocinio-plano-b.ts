@@ -53,6 +53,10 @@ function foiGeradaPor(m: BaseMessage, modelo: string): boolean {
  *
  * Função pura: não altera as mensagens recebidas; mensagem sem bloco de raciocínio volta na MESMA referência.
  */
+export function temRaciocinioDe(messages: BaseMessage[], modelo: string): boolean {
+  return messages.some((m) => foiGeradaPor(m, modelo) && semRaciocinioParaPlanoB([m])[0] !== m);
+}
+
 export function raciocinioSoDoModeloNoTurno(messages: BaseMessage[], modelo: string): BaseMessage[] {
   const inicioDoTurno = messages.map((m) => m.getType()).lastIndexOf('human');
   return messages.map((m, i) => (i > inicioDoTurno && foiGeradaPor(m, modelo) ? m : semRaciocinioParaPlanoB([m])[0]!));

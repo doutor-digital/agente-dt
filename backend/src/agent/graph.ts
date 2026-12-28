@@ -108,7 +108,7 @@ function normalizarResposta(s: string): string {
 import { podarHistorico } from './history-window.js';
 import { caracteresDoSistema, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
 import { mensagensParaPlanoB, semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
-import { limpezaDoHistorico, modeloNaoPensa, MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, avisarSeAFrenteFoiBloqueada, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
+import { limpezaDaFrente, limpezaDoHistorico, MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, avisarSeAFrenteFoiBloqueada, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
 import { alvoDoReescritor, podeRefazerNoPrincipal, type PlanoBEmUso } from './pos-processamento-plano-b.js';
 import { sanearHistorico, TEXTO_FERRAMENTA_INTERROMPIDA } from './historico-orfao.js';
 import { toolsParaOpenAI } from './tools-openai.js';
@@ -873,7 +873,7 @@ export async function buildAgentGraph(
         : baseModel
     ) as unknown as Parameters<typeof invokeChatModel>[0]['model'];
     // no piloto, o histórico pode ter raciocínio do Haiku: ele não vai ao modelo da unidade (assinatura de outro modelo)
-    return limparRaciocinio ? (semRaciocinioDaFrente(montado, limpezaDoHistorico(modelName)) as typeof montado) : montado;
+    return limparRaciocinio ? (semRaciocinioDaFrente(montado, limpezaDoHistorico(unit.slug, modelName)) as typeof montado) : montado;
   };
   const model = montarModelo(unit);
   // A frente do piloto: o Haiku com as MESMAS ferramentas + `chamar_especialista`, e o fim do prompt com a nota de quando passar o turno.
@@ -883,11 +883,8 @@ export async function buildAgentGraph(
     ? (() => {
         const espec = modeloDaFrenteDaUnidade(unit.slug);
         const { modelo, passar } = montarFrenteDoPiloto(unit, espec, toolsParaModelo, convoCache);
-        // Frente com o Sonnet 5.5 (chave de janeiro): o raciocínio dele não vai ao Haiku. Com o Sonnet 5 nada muda; fora da Anthropic o histórico já vai limpo.
-        const daFrente =
-          espec.provedor === 'anthropic' && !modeloNaoPensa(modelName)
-            ? (semRaciocinioDaFrente(modelo, limpezaDoHistorico(modelName, espec.modelo)) as typeof modelo)
-            : modelo;
+        // O raciocínio do Sonnet 5.5 não vai ao Haiku (`limpezaDaFrente`); sem 5.5 na conversa nada muda. Fora da Anthropic o histórico já vai limpo.
+        const daFrente = espec.provedor === 'anthropic' ? (semRaciocinioDaFrente(modelo, limpezaDaFrente(unit.slug)) as typeof modelo) : modelo;
         return { modelo: daFrente, tools: [...tools, passar], subiu: false, espec };
       })()
     : null;
