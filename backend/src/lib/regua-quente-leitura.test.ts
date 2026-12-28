@@ -1,6 +1,8 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { LeadFieldRule, Unit } from '@prisma/client';
+import { _semearParaTeste } from './automacoes-estado.js';
+import { _limparTurnosParaTeste, registrarMarcacaoDaIa } from './marcacao-da-ia-no-turno.js';
 import { prisma } from './prisma.js';
 import { aplicarReguaNaEscrita, montarTurnos, PASSO_SEGUROU, PASSO_SUBIU, subirQuemProvouDepois } from './regua-quente-leitura.js';
 
@@ -43,6 +45,8 @@ beforeEach(() => {
   gravado = [];
   passos = [];
   leituras = 0;
+  _semearParaTeste([]);
+  _limparTurnosParaTeste();
 });
 
 test('chave desligada: grava o que o modelo pediu e não lê nada', async () => {
@@ -57,6 +61,22 @@ test('sem prova: grava Morno e deixa o motivo no histórico', async () => {
   assert.equal(d.acao, 'segurar');
   assert.equal(d.acao === 'segurar' && d.valor, 'Morno');
   assert.ok(passos[0]!.startsWith(PASSO_SEGUROU));
+});
+
+test('modo seco: grava o que o modelo pediu, só anota, e o fim do turno não sobe nada', async () => {
+  _semearParaTeste([{ slug: unit.slug, automacao: 'regua-quente', estado: 'seco' }]);
+  cartao = 'Morno';
+  assert.deepEqual(await escrever(), { acao: 'gravar', valor: 'Quente' });
+  assert.equal(passos.length, 1);
+  assert.ok(passos[0]!.startsWith('SECO: a régua do Quente gravaria Morno'));
+  assert.equal(await subirQuemProvouDepois({ unit, leadId: 1, kommo, recorder }), false);
+  assert.deepEqual(gravado, []);
+});
+
+test('marcação da IA no mesmo turno: não rebaixa', async () => {
+  registrarMarcacaoDaIa('t-marcou');
+  const d = await aplicarReguaNaEscrita({ unit, rule, value: 'Quente', leadId: 1, kommo, recorder: { traceId: 't-marcou', step: async () => {} } as never });
+  assert.deepEqual(d, { acao: 'gravar', valor: 'Quente' });
 });
 
 test('cartão que já está Quente não desce', async () => {

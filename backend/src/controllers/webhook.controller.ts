@@ -2530,7 +2530,7 @@ async function processarTurno(args: ArgsDoTurno): Promise<typeof TURNO_PULADO | 
 
     // Chave `regua-quente`: quem a régua segurou em Morno e já mostrou que quer marcar sobe a Quente. Desligada: nada é lido.
     if (isChatMessage && leadId > 0 && reguaQuenteEstado(unit.slug) === 'ligado') {
-      await subirQuemProvouDepois({ unit, leadId, kommo: createKommoClient(unit), recorder });
+      await comPrazo((prazo) => subirQuemProvouDepois({ unit, leadId, kommo: createKommoClient(unit), recorder, prazo }));
     }
 
     const totalLatency = Math.round(performance.now() - requestStart);

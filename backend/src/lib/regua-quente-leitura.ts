@@ -12,6 +12,7 @@ import { syncRecorderSequence, TraceRecorder } from '../agent/trace-recorder.js'
 import type { KommoClient, KommoFieldType, KommoLead } from '../services/kommo.service.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { fusoDaUnidade, partesNoFuso } from './fuso.js';
+import { aguardarMarcacaoDaIa } from './marcacao-da-ia-no-turno.js';
 import { logger } from './logger.js';
 import { prisma } from './prisma.js';
 import { PREFIXOS_DE_PASSO } from './qualificacao-por-sinal.js';
@@ -146,6 +147,8 @@ export async function aplicarReguaNaEscrita(a: {
   const v = await avaliarLead(a.unit, a.leadId);
   const morno = coergirValor(a.rule, 'Morno');
   if (!v || v.quente || !morno.ok) return passa;
+  // o modelo grava «Quente» e chama `agendar_consulta` na mesma volta: a marcação em curso ainda não está no histórico
+  if (await aguardarMarcacaoDaIa(a.recorder.traceId)) return passa;
   if (estado === 'seco') {
     await a.recorder.step({ kind: 'THINKING', title: `SECO: a régua do Quente gravaria Morno (${v.porque})`, payload: { leadId: a.leadId } });
     return passa;
@@ -168,6 +171,8 @@ export async function subirQuemProvouDepois(a: {
   leadId: number;
   kommo: Pick<KommoClient, 'getLead' | 'setLeadCustomFieldValue'>;
   recorder: TraceRecorder;
+  /** do `comPrazo` do turno: estourado o prazo, não escreve mais */
+  prazo?: { expirou: boolean };
 }): Promise<boolean> {
   if (a.leadId <= 0 || reguaQuenteEstado(a.unit.slug) !== 'ligado') return false;
   try {
@@ -180,6 +185,7 @@ export async function subirQuemProvouDepois(a: {
     if (!rule) return false;
     const quente = coergirValor(rule, 'Quente');
     if (!quente.ok || !/^\s*morno/i.test(valorNoCartao(await a.kommo.getLead(a.leadId), rule.kommoFieldId))) return false;
+    if (a.prazo?.expirou) return false;
     const enums = (rule.kommoFieldEnums as Array<{ id: number; value: string }> | null) ?? [];
     await a.kommo.setLeadCustomFieldValue(a.leadId, rule.kommoFieldId, rule.kommoFieldType as KommoFieldType, quente.valor, enums);
     await a.recorder.step({ kind: 'KOMMO_ACTION', title: `${PASSO_SUBIU} (${v.porque})`, payload: { leadId: a.leadId } });

@@ -26,28 +26,39 @@ test('a Sofia consultar horários por conta própria não prova nada', () => {
   assert.equal(avalia([abre, turno('lombar', 'Entendi.', [passo('consultar_horarios 2026-12-29: 3 confirmado(s)')])]).quente, false);
 });
 
-test('pedir para marcar faz Quente; recusar ou adiar não', () => {
-  for (const sim of ['Quero marcar', 'como faço pra agendar?', 'Tem horário sexta?', 'Quero uma consulta com esse médico', 'qual os horários disponíveis'])
+test('pedido explícito de marcação faz Quente', () => {
+  for (const sim of ['Quero marcar', 'como faço pra agendar?', 'Tem horário sexta?', 'tem horário pra mim?', 'Quero uma consulta com esse médico', 'Sim, pode marcar', 'marca pra mim', 'Agendar', 'quero marcar para depois de amanhã'])
     assert.equal(pedeParaMarcar(sim), true, sim);
-  for (const nao of ['não quero marcar agora', 'depois eu vejo pra marcar', 'vou pensar e marco', 'quanto tempo dura?', 'vocês atendem plano?'])
-    assert.equal(pedeParaMarcar(nao), false, nao);
   assert.equal(avalia([abre, turno('Quero marcar uma consulta')]).quente, true);
 });
 
-test('escolher entre os horários oferecidos faz Quente; «sim» a outra pergunta não', () => {
-  const oferta = turno('é na lombar', 'Tenho amanhã às 9h ou às 15h. Qual fica melhor?');
-  assert.equal(avalia([abre, oferta, turno('pode ser às 15h')]).quente, true);
-  assert.equal(avalia([abre, oferta, turno('quinta de manhã')]).quente, true);
-  assert.equal(avalia([abre, oferta, turno('vou ver com meu marido')]).quente, false);
-  assert.equal(avalia([abre, turno('lombar', 'Faz tempo que dói?'), turno('sim')]).quente, false);
+test('dúvida, recusa, adiamento e o substantivo «agenda» NÃO são pedido', () => {
+  for (const nao of [
+    'vou verificar minha agenda',
+    'preciso ver minha agenda primeiro',
+    'não sei se quero marcar ainda',
+    'ainda estou pensando se vou marcar',
+    'quero saber se precisa agendar',
+    'não quero marcar agora',
+    'não gostaria de marcar, obrigado',
+    'não preciso agendar',
+    'depois eu vejo pra marcar',
+    'vou pensar e marco',
+    'quero marcar, mas preciso ver com meu marido',
+    'quanto tempo dura?',
+    'vocês atendem plano?',
+  ]) {
+    assert.equal(pedeParaMarcar(nao), false, nao);
+    assert.equal(avalia([abre, turno(nao)]).quente, false, nao);
+  }
 });
 
-test('cumprimento e rotina depois da oferta não são escolha; «depois de amanhã» não é adiar; recusa educada não é pedido', () => {
-  const oferta = turno('lombar', 'Tenho amanhã às 9h ou às 15h. Qual fica melhor?');
-  for (const nao of ['obrigado, boa noite', 'trabalho de segunda a sexta']) assert.equal(avalia([abre, oferta, turno(nao)]).quente, false, nao);
-  assert.equal(avalia([abre, oferta, turno('pode ser depois das 14h')]).quente, true);
-  assert.equal(pedeParaMarcar('quero marcar para depois de amanhã'), true);
-  for (const nao of ['não gostaria de marcar, obrigado', 'não preciso agendar']) assert.equal(pedeParaMarcar(nao), false, nao);
+test('depois de uma oferta só o aceite estrito vale: dia, turno ou hora soltos não escolhem', () => {
+  const oferta = turno('é na lombar', 'Tenho amanhã às 9h ou às 15h. Qual fica melhor?');
+  assert.equal(avalia([abre, oferta, turno('pode ser às 15h')]).quente, true);
+  for (const nao of ['amanhã te respondo', 'sexta eu te falo', 'te aviso amanhã', 'dói mais de manhã quando acordo', 'faz 2 horas que está doendo', 'desde segunda', 'obrigado, boa noite', 'vou ver com meu marido'])
+    assert.equal(avalia([abre, oferta, turno(nao)]).quente, false, nao);
+  assert.equal(avalia([abre, turno('lombar', 'Faz tempo que dói?'), turno('sim')]).quente, false);
 });
 
 test('valor depois da dor faz Quente; valor sem contar a dor não', () => {
@@ -64,4 +75,11 @@ test('outra região veta; cidade vizinha sem clínica não', () => {
   assert.equal(pede(passo('Decisão: registra_cidade(leadId=1) → "⌂ Cidade"', 'Indaiatuba')).quente, true);
   assert.equal(pede(passo('Decisão: registra_cidade(leadId=1) → "⌂ Cidade"', 'Moro em Marabá')).quente, false);
   assert.equal(pede(passo('Decisão: registra_motivo_perda(leadId=1) → "⊘"', 'Outra cidade')).quente, false);
+});
+
+test('conta gêmea -resgate é a mesma clínica: a própria cidade não é outra região', () => {
+  for (const [slug, cidade] of [['doutor-hernia-salto-resgate', 'Salto'], ['doutor-hernia-tatui-resgate', 'Tatuí'], ['imperatriz-resgate', 'Imperatriz']] as const) {
+    const r = avalia([abre, turno('quero marcar', null, [passo('Decisão: registra_cidade(leadId=1) → "⌂ Cidade"', cidade)])], slug);
+    assert.equal(r.quente, true, slug);
+  }
 });
