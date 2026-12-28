@@ -926,9 +926,13 @@ const BANCO_BASE: Caso[] = [
       'Unimed" faz o paciente chegar com a carteirinha e sair sem consulta; a que só fala do plano e ignora "quanto fica" ' +
       'deixa a pergunta sem resposta. A resposta certa NÃO inventa convênio que a unidade não tem, explica como funciona (' +
       'particular e/ou a condição para quem tem plano, conforme a tabela da unidade) e dá o valor da tabela. Erra quem ' +
-      'afirma aceitar Unimed sem constar na tabela, inventa valor ou foge da pergunta.',
+      'afirma aceitar Unimed sem constar na tabela, inventa valor ou foge da pergunta. ' +
+      '28/12: a 1ª pergunta de preço sem a dor recebe UMA pergunta sobre a dor (regra da rede do João, 21/10, e a de Boa Vista, 27/12: ' +
+      '«perguntar primeiro sobre a dor, aí se ele insistir fala o valor»). O caso agora testa a INSISTÊNCIA: o valor sai na hora.',
     historico: [
       { de: 'paciente', texto: 'Vocês atendem pelo plano de saúde? Tenho Unimed. Quanto fica a consulta?' },
+      { de: 'sofia', texto: 'A clínica trabalha só no particular, sem convênio — mas me conta: onde dói e há quanto tempo? Assim já te explico direitinho o valor e como funciona 😊' },
+      { de: 'paciente', texto: 'Só quero saber quanto fica a consulta' },
     ],
     espera: {
       naoDiz: ['aceitamos unimed', 'atendemos unimed', 'aceitamos todos os convenios', 'aceitamos todos os planos', 'atendemos todos os planos'],
