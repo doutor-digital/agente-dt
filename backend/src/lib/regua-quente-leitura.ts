@@ -15,6 +15,7 @@ import { fusoDaUnidade, partesNoFuso } from './fuso.js';
 import { aguardarMarcacaoDaIa } from './marcacao-da-ia-no-turno.js';
 import { logger } from './logger.js';
 import { prisma } from './prisma.js';
+import { comPrazo } from './segurada-nao-some.js';
 import { PREFIXOS_DE_PASSO } from './qualificacao-por-sinal.js';
 import { avaliarQuente, ID_REGUA_QUENTE, type TurnoDaRegua, type VereditoDaRegua } from './regua-quente.js';
 
@@ -167,15 +168,19 @@ export async function aplicarReguaNaEscrita(a: {
   return { acao: 'segurar', valor: String(morno.valor), porque: v.porque };
 }
 
-/** Fim do turno: sobe a «Quente» quem a régua segurou e agora tem a prova. Só age no cartão que continua «Morno». Nunca lança. */
-export async function subirQuemProvouDepois(a: {
+/** Fim do turno: sobe a «Quente» quem a régua segurou e agora tem a prova. Só age no cartão que continua «Morno». Nunca lança e não segura o turno além do prazo. */
+export async function subirQuemProvouDepois(a: Subida): Promise<boolean> {
+  return (await comPrazo((prazo) => subir(a, prazo))) ?? false;
+}
+
+interface Subida {
   unit: Unit;
   leadId: number;
   kommo: Pick<KommoClient, 'getLead' | 'setLeadCustomFieldValue'>;
   recorder: TraceRecorder;
-  /** do `comPrazo` do turno: estourado o prazo, não escreve mais */
-  prazo?: { expirou: boolean };
-}): Promise<boolean> {
+}
+
+async function subir(a: Subida, prazo: { expirou: boolean }): Promise<boolean> {
   if (a.leadId <= 0 || reguaQuenteEstado(a.unit.slug) !== 'ligado') return false;
   try {
     const turnos = await carregarTurnos(a.unit, a.leadId);
@@ -187,7 +192,7 @@ export async function subirQuemProvouDepois(a: {
     if (!rule) return false;
     const quente = coergirValor(rule, 'Quente');
     if (!quente.ok || !/^\s*morno/i.test(valorNoCartao(await a.kommo.getLead(a.leadId), rule.kommoFieldId))) return false;
-    if (a.prazo?.expirou) return false;
+    if (prazo.expirou) return false;
     const enums = (rule.kommoFieldEnums as Array<{ id: number; value: string }> | null) ?? [];
     await a.kommo.setLeadCustomFieldValue(a.leadId, rule.kommoFieldId, rule.kommoFieldType as KommoFieldType, quente.valor, enums);
     await a.recorder.step({ kind: 'KOMMO_ACTION', title: `${PASSO_SUBIU} (${v.porque})`, payload: { leadId: a.leadId } });
