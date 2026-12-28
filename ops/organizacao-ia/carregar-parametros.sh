@@ -10,6 +10,6 @@
 set -euo pipefail
 AQUI="$(cd "$(dirname "$0")" && pwd)"
 ARQ="$AQUI/parametros.json"
-if [ "${1:-}" ] && [[ "$1" != --* ]]; then ARQ="$1"; shift; fi
+if [ "${1:-}" ] && [[ "$1" != --* ]]; then ARQ="$(realpath "$1")"; shift; fi
 cd "$AQUI/../../backend"
 exec pnpm exec tsx src/scripts/organizacao-ia-parametros.ts "$ARQ" "$@"

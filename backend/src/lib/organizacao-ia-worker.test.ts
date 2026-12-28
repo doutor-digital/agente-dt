@@ -16,6 +16,7 @@ import {
   MAX_ESCRITAS,
   MAX_GRAVACOES_POR_CAMPO_DIA,
   MAX_LEITURAS,
+  MAX_IA,
   aplicarPlano,
   depsReais,
   cartaoMudou,
@@ -585,4 +586,38 @@ test('relatório: só o que a equipe já tinha preenchido, nasce calado, e com a
 test('relatório: a chave nasce desligada', () => {
   assert.equal(relatorioLigado('doutor-hernia-salto', undefined), false);
   assert.equal(relatorioLigado('doutor-hernia-salto', ''), false);
+});
+
+test('etiqueta NO_FOLLOW_UP posta enquanto a IA lia: não escreve', async () => {
+  m.estado = 'ligado';
+  poeLead(1, CONVERSA_QUENTE(), BRUTOS_QUENTE);
+  const d = deps();
+  const k = d.kommo({} as Unit);
+  let n = 0;
+  d.kommo = () => ({ ...k, getLead: async (id: number) => (++n >= 2 ? lead(id, { _embedded: { tags: [{ name: 'NO_FOLLOW_UP' }], contacts: [{ id: 10, is_main: true }] } } as never) : k.getLead(id)) }) as unknown as KommoDaOrganizacao;
+  await rodarUnidade(unidade(), 'durante', d);
+  assert.equal(m.escritas.length, 0);
+  assert.equal(m.registros[0].resultado, 'pulou');
+});
+
+test('EM ESPERA: o «Motivo da espera» que alguém já escolheu não é trocado', async () => {
+  m.estado = 'ligado';
+  const t = 'Tenho dor na lombar. Vou pensar e falo com minha esposa';
+  poeLead(3, [fala('PACIENTE', AD, hora(6)), fala('SOFIA', 'Bom dia!', hora(6) + 60), fala('PACIENTE', t, hora(5))], { dor_tratada: 'sim', trecho_dor: t, situacao: 'vai_pensar', trecho_situacao: t }, { status_id: ST.ESPERA, campos: { 5: 'Financeiro agora não' } });
+  await rodarUnidade(unidade(), 'durante', deps());
+  assert.ok(m.escritas.length > 0);
+  assert.ok(!m.escritas.some((e) => /"field_id":5,/.test(e)), m.escritas.join(' | '));
+});
+
+test('a varredura final alcança o estoque inteiro: quem já foi lido e não mudou vai para o fim da fila', async () => {
+  m.estado = 'seco';
+  const total = MAX_IA * 3 * 3; // na final o teto que manda é o da IA
+  for (let i = 1; i <= total; i++) poeLead(i, [fala('PACIENTE', 'Qual o valor da consulta de vocês?', hora(3))], {});
+  for (const dia of [0, 2, 4]) {
+    const d = deps();
+    d.agora = () => new Date(AGORA.getTime() + dia * 86_400_000);
+    d.kommo = () => ({ ...deps().kommo({} as Unit), leadsComMensagemDesde: async () => new Map(), listLeadsPorEtapa: async (_p: number, st: number) => (st === ST.QUALIF ? [...m.leads.values()] : []) }) as unknown as KommoDaOrganizacao;
+    await rodarUnidade(unidade(), 'final', d);
+  }
+  assert.equal(new Set(m.leituras).size, total);
 });

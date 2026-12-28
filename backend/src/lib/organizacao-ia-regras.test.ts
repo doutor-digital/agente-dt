@@ -552,3 +552,36 @@ test('a conversa diz que marcou e a franquia CONFIRMA a consulta: nem EM ESPERA 
   assert.equal(etapa(p), undefined);
   assert.ok(p.pulos.some((x) => /franquia tem a consulta marcada/.test(x.porque)));
 });
+
+// ── achados do /code-review ─────────────────────────────────────────────────────────────────────────────────
+
+test('resposta curta é interação: «Lombar» e «Itu» não viram «Não interagiu»; só o cumprimento e o anúncio continuam sendo nada', () => {
+  for (const curta of ['Lombar', 'Itu', 'Valor?', 'Tenho interesse. Moro em Itu']) {
+    const p = organizar([...SO_ANUNCIO(30), fala('PACIENTE', curta, hora(29)), fala('SOFIA', 'Entendi!', hora(29) + 60)], {});
+    assert.equal(etapa(p), undefined, curta);
+  }
+  for (const nada of ['Oi', 'Bom dia', 'ok', 'Olá, tudo bem?']) {
+    const p = organizar([...SO_ANUNCIO(30), fala('PACIENTE', nada, hora(29)), fala('SOFIA', 'Entendi!', hora(29) + 60)], {});
+    assert.equal(etapa(p)?.motivoDePerda, 'Não interagiu', nada);
+  }
+});
+
+test('a cidade só vale com a frase que a cita (ou a resposta que É a cidade): «a clínica é em Salto?» sem trecho não vira Quente', () => {
+  const frase = 'Tenho dor lombar e quero agendar. A clínica é em Salto? Tem horário?';
+  const b: FatosBrutos = { cidade: 'Salto', dor_tratada: 'sim', trecho_dor: frase, quer_avaliar: 'sim', trecho_intencao: frase };
+  assert.equal(organizar([fala('PACIENTE', frase, hora(2))], b).temperatura?.temperatura, 'Morno');
+  const curta = [fala('PACIENTE', frase, hora(2)), fala('SOFIA', 'Em que cidade mora?', hora(2) + 60), fala('PACIENTE', 'Itu', hora(1))];
+  assert.equal(organizar(curta, { ...b, cidade: 'Itu', trecho_cidade: 'Itu' }).temperatura?.temperatura, 'Quente');
+});
+
+test('«Salto de manhã» não é outra cidade', () => {
+  const frase = 'Tenho dor lombar, quero agendar. Moro aqui em Salto de manhã estou livre';
+  const b: FatosBrutos = { cidade: 'Salto', trecho_cidade: frase, dor_tratada: 'sim', trecho_dor: frase, quer_avaliar: 'sim', trecho_intencao: frase };
+  assert.equal(organizar([fala('PACIENTE', frase, hora(2))], b).temperatura?.temperatura, 'Quente');
+});
+
+test('quem avaliou e já tem «Retomar em» posto por alguém: não sobrescrevo a data', () => {
+  const falas = [fala('PACIENTE', 'Vou ver e volto a falar dia 05/01', hora(3))];
+  const p = organizar(falas, { situacao: 'volta_com_data', data_para_voltar: '2027-01-05', trecho_situacao: 'volto a falar dia 05/01' }, { etapa: 'COMPARECEU', etapaNome: 'COMPARECEU', retomarEmEpoch: AGORA + 86_400 });
+  assert.equal(etapa(p), undefined);
+});

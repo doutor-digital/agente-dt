@@ -111,10 +111,12 @@ export const FATOS_VAZIOS: Fatos = {
 
 /** O texto automático do anúncio («Olá! Tenho interesse e queria mais informações…»): quem só mandou isso não disse nada sobre si. */
 const TEXTO_DO_ANUNCIO = /(tenho interesse|queria (mais )?informa|gostaria de (mais )?informa|estava navegando|vim pelo)/i;
-const MIN_CHARS_SUBSTANTIVA = 8;
+// «Itu», «sim», «valor?» são resposta: quem responde interagiu (o cumprimento sai pela cortesia)
+const MIN_CHARS_SUBSTANTIVA = 2;
+const SO_CUMPRIMENTO = /^((oi+e?|ola|opa|bom|boa|dia|tarde|noite|tudo|bem|ok|okay) ?)+$/;
 /** a frase fixa do anúncio (já normalizada) e quanto precisa SOBRAR dela para a fala contar */
 const FRASE_DO_ANUNCIO = /\b(tenho interesse|e )?(queria|gostaria de) (mais )?informacoes?|estava navegando e gostaria de mais informacoes sobre tratamento|vim pelo (anuncio|site|instagram|facebook)|tenho interesse/g;
-const MIN_SOBRA_DO_ANUNCIO = 12;
+const MIN_SOBRA_DO_ANUNCIO = 4;
 
 export interface ResumoDaConversa {
   falasDoPaciente: number;
@@ -157,7 +159,7 @@ export function ehSubstantiva(texto: string): boolean {
   // foto de exame, ressonância, arquivo: o paciente mandou algo («[imagem]», «[arquivo]», «[<tipo>]» que `lerFalasDoCartao` põe no lugar do anexo)
   if (/\[(imagem|arquivo|[a-z_]{3,20})\]/i.test(t)) return true;
   if (normalizarTexto(t).length < MIN_CHARS_SUBSTANTIVA) return false;
-  if (ehRespostaDeCortesia(t)) return false;
+  if (ehRespostaDeCortesia(t) || SO_CUMPRIMENTO.test(normalizarTexto(t))) return false;
   // o texto do anúncio só é descartado se, tirada a frase dele, não sobra nada que o paciente tenha dito («Oi, queria informações sobre dor lombar, moro em Salto» é fala)
   if (TEXTO_DO_ANUNCIO.test(t) && normalizarTexto(t).replace(FRASE_DO_ANUNCIO, ' ').replace(/\b(ola|oi|bom dia|boa tarde|boa noite|por favor|favor|obrigado|obrigada)\b/g, ' ').trim().length < MIN_SOBRA_DO_ANUNCIO) return false;
   return true;
@@ -456,6 +458,7 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
 
   // quem avaliou e não fechou
   if (cartao.etapa === 'COMPARECEU') {
+    if (cartao.retomarEmEpoch !== null) return nao('já existe «Retomar em»: alguém decidiu esperar');
     if (fatos.situacao === 'decidindo_agora') {
       return { tipo: 'etapa', antes: cartao.etapaNome, depois: 'EM NEGOCIAÇÃO', alvo: 'NEGOCIACAO', porque: 'avaliou, não fechou e diz que está decidindo agora', trecho: fatos.trechos.situacao };
     }
@@ -552,7 +555,7 @@ export function achaTrecho(trecho: string | null | undefined, falas: readonly Fa
 export function nomeQueContinua(cidade: string, falas: readonly FalaDaConversa[]): string | null {
   const alvo = normalizarTexto(cidade);
   if (!alvo) return null;
-  const continua = new RegExp(` ${alvo} ((?:de|do|da|das|dos) (?!sp |sao paulo )[a-z0-9]+|grande|veloso|paulista)(?= )`);
+  const continua = new RegExp(` ${alvo} ((?:de|do|da|das|dos) (?!(?:sp|sao paulo|manha|tarde|noite|segunda|terca|quarta|quinta|sexta|sabado|domingo|carro|onibus) )[a-z0-9]+|grande|veloso|paulista)(?= )`);
   for (const f of falas)
     for (const pedaco of f.texto.split(/[.,;:!?()\n/|–—-]+/)) {
       const achou = continua.exec(` ${normalizarTexto(pedaco)} `);
@@ -604,9 +607,15 @@ export function conferirFatos(b: FatosBrutos, falas: readonly FalaDaConversa[]):
       f.cidadeIncerta = maior;
       recusas.push(`cidade «${cidade}»: o paciente escreveu «${maior}», que é outro nome`);
     } else if (aparecePorInteiro(cidade, textoDoPaciente)) {
-      f.cidade = cidade;
-      const i = achaTrecho(b.trecho_cidade, doPaciente);
-      if (i >= 0) f.trechos.cidade = corta(i);
+      // o nome solto numa fala não diz onde a pessoa mora («a clínica é em Salto?»): vale a frase citada que o contém, ou a resposta que É a cidade
+      const alvo = normalizarTexto(cidade);
+      let i = achaTrecho(b.trecho_cidade, doPaciente);
+      if (i >= 0 && !` ${normalizarTexto(b.trecho_cidade)} `.includes(` ${alvo} `)) i = -1;
+      if (i < 0) i = doPaciente.findIndex((x) => [alvo, `${alvo} sp`].includes(normalizarTexto(x.texto)));
+      if (i >= 0) {
+        f.cidade = cidade;
+        f.trechos.cidade = corta(i);
+      } else recusas.push(`cidade «${cidade}» sem frase do paciente que diga que mora lá`);
     } else recusas.push(`cidade «${cidade}» não está escrita pelo paciente`);
   }
 

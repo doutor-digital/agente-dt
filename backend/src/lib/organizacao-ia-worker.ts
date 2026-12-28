@@ -474,8 +474,10 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
   const porLead = new Map<number, Registro[]>();
   for (const r of registros) porLead.set(r.kommoLeadId, [...(porLead.get(r.kommoLeadId) ?? []), r]);
 
-  // os que mudaram há pouco e os de mensagem mais recente primeiro; sem evento (estoque) por último
-  const fila = [...ids].sort((a, b) => ultimaDe(b) - ultimaDe(a) || (porId.get(b)?.updated_at ?? 0) - (porId.get(a)?.updated_at ?? 0));
+  // na rodada do dia, a mensagem mais recente primeiro. Na final, quem há mais tempo não é lido primeiro (nunca lido = 0): senão o
+  // teto de leituras gasta sempre com os mesmos e o fim do estoque nunca é avaliado
+  const lidoEm = (id: number) => (rodada === 'final' ? (porLead.get(id)?.[0]?.criadoEm.getTime() ?? 0) : 0);
+  const fila = [...ids].sort((a, b) => lidoEm(a) - lidoEm(b) || ultimaDe(b) - ultimaDe(a) || (porId.get(b)?.updated_at ?? 0) - (porId.get(a)?.updated_at ?? 0));
   const temNoFollowUp = await deps.contaTemNoFollowUp(unit, kommo).catch(() => false);
   const pausarIaFieldId = unit.kommoPausedFieldId ?? null;
   let falhasDaIa = 0;
@@ -554,6 +556,7 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
       let ultimaId: string | null = ultimo?.ultimaMsgId ?? null;
       let ultimaEm: Date | null = ultimo?.ultimaMsgEm ?? null;
       let chamou: RespostaDaIa | null = null;
+      let releu = false;
       if (semMensagemNova && ultimo?.fatos) {
         fatos = ultimo.fatos.fatos;
         resumoConversa = ultimo.fatos.resumo;
@@ -561,6 +564,7 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
         resumo.reaproveitados++;
       } else {
         resumo.lidos++;
+        releu = true;
         await deps.pausa(PAUSA_LEITURA_MS);
         const lida = await deps.falas(kommo, leadId);
         ultimaId = lida.ultimaId;
@@ -620,8 +624,9 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
       }
       const mesmaConversa = !!ultimo && ultimo.ultimaMsgId === ultimaId;
       // plano igual ao do último registro NO MESMO MODO, na mesma conversa: nada de linha nova (idempotência)
-      // «pulou» não conta: o plano não foi aplicado e tem de ser tentado de novo
-      if (mesmaConversa && ultimo.modo === (seco ? 'seco' : 'ligado') && assinatura(ultimo.plano) === assinatura(plano) && ultimo.resultado !== 'erro' && ultimo.resultado !== 'pulou' && !chamou) {
+      // «pulou» não conta: o plano não foi aplicado e tem de ser tentado de novo. E a final que RELEU um cartão sem nada a fazer anota
+      // a leitura: é o que o manda para o fim da fila
+      if (!(rodada === 'final' && releu && !plano.mudancas.length) && mesmaConversa && ultimo.modo === (seco ? 'seco' : 'ligado') && assinatura(ultimo.plano) === assinatura(plano) && ultimo.resultado !== 'erro' && ultimo.resultado !== 'pulou' && !chamou) {
         resumo.semMensagemNova++;
         continue;
       }
@@ -650,7 +655,8 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
 
       // 9) ligado: relê o cartão e confere TUDO de novo antes de escrever (a SDR pode ter mexido nesse meio tempo)
       const fresco = await kommo.getLead(leadId);
-      const mudou = cartaoMudou(l, fresco);
+      const etiquetado = [...ETIQUETAS_DE_NAO_CONTATAR, ETIQUETA_CURRICULO].find((t) => temEtiqueta(fresco, t));
+      const mudou = etiquetado ? `ganhou a etiqueta ${etiquetado}` : cartaoMudou(l, fresco);
       if (mudou) {
         resumo.pulados++;
         await deps.diario.gravar(registro({ nome, unit, leadId, seco, rodada, agora, etapaAntes: etapaNome, etapaDepois: null, resultado: 'pulou', motivoPulo: `o cartão mudou enquanto a IA lia (${mudou}): não escrevi`, fatos, resumoConversa, recusas, plano, aplicado: null, ultimaId, ultimaEm, chamou, inicio }));
@@ -821,7 +827,8 @@ export async function aplicarPlano(a: AplicarEntrada): Promise<{ feito: string[]
       const extra: Array<{ chave: string; item: ItemDoLote }> = [];
       if (etapa.alvo === 'ESPERA') {
         try {
-          if (campos.motivoEspera && etapa.motivoDaEspera) {
+          // o motivo que alguém já escolheu fica
+          if (campos.motivoEspera && etapa.motivoDaEspera && valorTexto(lead, campos.motivoEspera) === null) {
             // a opção tem de existir na conta: sem ela o Kommo recusaria o PATCH inteiro. Move sem o motivo e diz que faltou (aplicou_parte)
             if ((campos.motivoEspera.enums ?? []).some((e) => normalizar(e.value) === normalizar(etapa.motivoDaEspera as string))) extra.push({ chave: 'motivo_espera', item: itemDeCampo(campos.motivoEspera, '⊘ Motivo da espera', etapa.motivoDaEspera) });
             else falhou.push(`motivo da espera: a opção «${etapa.motivoDaEspera}» não existe no campo desta conta (movi sem o motivo)`);
@@ -1030,6 +1037,9 @@ async function tick(): Promise<void> {
   rodando = true;
   try {
     await varrerTudo();
+  } catch (err) {
+    // banco fora na hora da rodada: sem isto a rejeição derruba o processo inteiro do agente
+    logger.warn({ err: String(err) }, 'organizacao-ia: a varredura falhou');
   } finally {
     rodando = false;
   }
