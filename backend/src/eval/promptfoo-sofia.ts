@@ -106,6 +106,7 @@ export async function respostaDaSofia(
     unidade: r.unidade,
     falhas: r.falhas,
     ferramentas: r.ferramentas,
+    chamadas: r.chamadas,
     guardrailAgiu: r.guardrailAgiu,
     textoAntesDoGuardrail: r.guardrailAgiu ? r.textoAntesDoGuardrail : undefined,
     gatilhosDoGuardrail: r.gatilhosDoGuardrail,

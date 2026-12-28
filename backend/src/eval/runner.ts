@@ -16,6 +16,7 @@ import { createChatModel, servicoDaUso } from '../services/openai.service.js';
 import type { Caso } from './banco.js';
 import { conferir, type Falha, type FerramentaChamada, type OutraUnidade } from './checks.js';
 import { cortarAberturaMetanarrativa } from '../services/vazamento.js';
+import { mascararArgumentos } from './mascarar-argumentos.js';
 import { preClassificar, type Classificar } from './classificador-marcacao.js';
 import { custoComCacheEmUsd } from './simulacao/custo.js';
 import { invocarComoAProducao, terminouMuda } from './volta-completa.js';
@@ -46,6 +47,8 @@ export interface ResultadoDoCaso {
   falhas: Falha[];
   texto: string;
   ferramentas: string[];
+  /** As mesmas chamadas com os argumentos (mascarados: `mascarar-argumentos.ts`). Só para o arquivo de resultado — nunca log nem Telegram. */
+  chamadas: FerramentaChamada[];
   /** O guardrail agiu? Já é sinal de erro, mesmo quando as conferências passam. */
   guardrailAgiu: boolean;
   /** O que o modelo escreveu ANTES do guardrail — sem isto não dá para saber se o erro é do modelo ou da reescrita. */
@@ -221,6 +224,7 @@ export async function rodarCaso(
     unidade: caso.unidade,
     texto: '',
     ferramentas: [] as string[],
+    chamadas: [] as FerramentaChamada[],
     guardrailAgiu: false,
     textoAntesDoGuardrail: '',
     gatilhosDoGuardrail: [] as string[],
@@ -375,6 +379,7 @@ export async function rodarCaso(
       ...base,
       texto: g.text,
       ferramentas: ferramentas.map((f) => (f.recusada ? `${f.nome} (recusada pela trava)` : f.nome)),
+      chamadas: ferramentas.map((f) => ({ ...f, args: mascararArgumentos(f.args) as Record<string, unknown> })),
       guardrailAgiu: g.rewritten,
       textoAntesDoGuardrail: bruto,
       gatilhosDoGuardrail: g.triggered,
