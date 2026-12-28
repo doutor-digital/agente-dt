@@ -1,5 +1,6 @@
 import { ToolMessage, type AIMessage, type BaseMessage } from '@langchain/core/messages';
 
+import { semFalaNaoEnviada } from '../agent/fala-nao-enviada.js';
 import { emular, novoEstado, type EstadoDoEmulador } from './simulacao/emulador.js';
 import { ehDeBastidor, producaoAceitaria, type ChamadaDeFerramenta, type ContextoDaVolta } from './volta-bastidor.js';
 
@@ -56,7 +57,7 @@ export async function invocarComoAProducao(
   const chamadas: ChamadaDeFerramenta[] = [];
   const resultados: string[] = [];
   let contador = 0;
-  let resposta = await invocar(mensagens);
+  let resposta = await invocar(semFalaNaoEnviada(mensagens));
   let voltas = 0;
   let parou: ResultadoDoLaco['parou'] = 'teto';
 
@@ -84,7 +85,7 @@ export async function invocarComoAProducao(
     // o id que demos à chamada sem id TAMBÉM vai na mensagem do modelo: a ToolMessage aponta para ele (provedor que exige o par casado)
     resposta.tool_calls = pedidas as NonNullable<AIMessage['tool_calls']>;
     mensagens.push(resposta, ...respostasDasFerramentas);
-    resposta = await invocar(mensagens);
+    resposta = await invocar(semFalaNaoEnviada(mensagens));
     voltas++;
   }
 

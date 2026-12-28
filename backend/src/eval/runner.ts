@@ -4,6 +4,7 @@ import type { Unit } from '@prisma/client';
 import { getActiveConfig } from '../agent/config.js';
 import { aplicarGuardrail } from '../agent/guardrail.js';
 import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaConsulta } from '../agent/prompt-composer.js';
+import { fixarLeadDaConversa } from '../agent/graph.js';
 import { sistemaDoAtendimentoAnthropic } from '../lib/system-com-cache.js';
 import { decidirTrava, turnoDoComprovante } from '../agent/confirmacao-so-com-crm.js';
 import { buildTools } from '../agent/tools.js';
@@ -67,6 +68,9 @@ export interface UsoDoCaso {
   cacheEscrita: number;
   usd: number;
 }
+
+/** Número de lead só para o schema das ferramentas ficar como o do atendimento. Não existe cartão com ele. */
+const LEAD_DO_TESTE = 1;
 
 export const recorderSilencioso = {
   traceId: 'eval',
@@ -277,7 +281,14 @@ export async function rodarCaso(
       leadFieldRules: regrasDeCampo,
       unit,
     });
-    const tools = todas.filter((t) => configPorNome.get(t.name)?.enabled ?? true);
+    // Como no atendimento (graph.ts): o lead da conversa é do código e sai do schema. Sem isto o modelo pedia «o ID do lead» ao paciente, coisa que
+    // em produção não acontece. O número é falso e nada é executado.
+    const tools = fixarLeadDaConversa(
+      todas.filter((t) => configPorNome.get(t.name)?.enabled ?? true),
+      LEAD_DO_TESTE,
+      recorderSilencioso,
+      unit,
+    );
 
     const mensagens: BaseMessage[] = [
       system,

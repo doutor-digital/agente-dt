@@ -53,6 +53,7 @@ import { semIntimidade } from '../lib/sem-intimidade.js';
 import { carregarRede, semDraSofiaNaDH, type UnidadeDaRede } from './rede-doutor-hernia.js';
 import { semNomeForaDaAgenda } from './nome-na-resposta.js';
 import { semVocativoInventado } from './vocativo-inventado.js';
+import { semFalaNaoEnviada } from './fala-nao-enviada.js';
 import { avaliarChamadaFinal, INSTRUCAO_REFAZER_CTA } from './cta-final.js';
 import { anteporOValor, avaliarValorDaConsulta, valorDoPlanoDaUnidade, valoresComOPlano, deveGarantirDepoisDoGuardrail, instrucaoRefazerComOValor, precoDepoisDaDorEstado, refeitaSemHorarioInventado, respostaTemOValor, tituloDoPasso, type MotivoDoValor } from './preco-depois-da-dor.js';
 import { fraseDoValorDaConsulta, valoresDaConsulta } from './prompt-composer.js';
@@ -1254,7 +1255,7 @@ export async function buildAgentGraph(
     const sistemaDoTurno = instrucoesComOValor ? comInstrucaoNoFim(systemMessage, instrucoesComOValor) : systemMessage;
     coletor?.tamanhoFinalDoSistema(caracteresDoSistema(sistemaDoTurno.content));
     // A instrução NÃO é apagada aqui: se a correção pede uma ferramenta (agendar_consulta), a volta seguinte do agente também a lê. Quem apaga é o `validar`.
-    const finalMessages: BaseMessage[] = [sistemaDoTurno, ...(unit.spineBookingRequiresPayment ? janela.map(semAReferenciaDoComprovante) : janela)];
+    const finalMessages: BaseMessage[] = [sistemaDoTurno, ...semFalaNaoEnviada(unit.spineBookingRequiresPayment ? janela.map(semAReferenciaDoComprovante) : janela)];
 
     // Conferido ANTES de gastar de novo, e FORA do try: se caísse no catch, o
     // plano B chamaria o modelo assim mesmo e o teto não seguraria nada.

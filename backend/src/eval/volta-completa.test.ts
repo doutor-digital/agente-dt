@@ -141,3 +141,19 @@ test('a chamada sem id ganha um id e a MESMA id está na mensagem do modelo e na
   assert.equal(mensagens[0]!.tool_calls![0]!.id, mensagens[1]!.tool_call_id);
   assert.notEqual(mensagens[1]!.tool_call_id, '');
 });
+
+test('como na produção: o texto escrito junto da ferramenta não volta ao modelo, que escreve a fala inteira na resposta final', async () => {
+  const vistas: string[] = [];
+  let n = 0;
+  await invocarComoAProducao(
+    async (m) => {
+      vistas.push(JSON.stringify(m.map((x) => x.content)));
+      return n++ === 0 ? ia('Oi, Marta!', [{ name: 'aplicar_tag', args: { tag: 'Quente' } }]) : ia('Oi, Marta! Me conta há quanto tempo?');
+    },
+    [],
+    ctx,
+    { hoje },
+  );
+  assert.equal(vistas.length, 2);
+  assert.doesNotMatch(vistas[1]!, /Oi, Marta/);
+});
