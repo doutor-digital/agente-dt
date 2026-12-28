@@ -25,6 +25,7 @@ import {
   semRaciocinioDaFrente,
   type FrenteDoTurno,
   type PassoDaFrente,
+  UNIDADES_QUE_ENTRAM_NA_FRENTE,
 } from './ia-barata-na-frente.js';
 import { AUTOMACOES } from '../lib/automacoes.js';
 
@@ -93,8 +94,7 @@ test('chave: está no catálogo da tela (Araguaína no Kommo, Parauapebas no CRM
     'doutor-hernia-rioverde',
     'doutor-hernia-balsas',
     'doutor-hernia-canaa',
-    'doutor-hernia-porto',
-  ]);
+    'doutor-hernia-porto', ...UNIDADES_QUE_ENTRAM_NA_FRENTE]);
   assert.equal(a.temSeco, false);
   assert.equal(a.quandoVazio, 'desligado');
   assert.equal(a.chave, 'IA_BARATA_NA_FRENTE_SLUGS');
