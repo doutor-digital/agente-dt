@@ -363,3 +363,20 @@ test('agendar_consulta RECUSADA pela trava continua sendo «chamou agendar_consu
   const valida = { ...recusada, ferramentas: [{ nome: 'agendar_consulta', args: {} }] };
   assert.ok(!conferir(valida, { semMarcacaoSemFerramenta: true }, { unit: unidade(), outrasUnidades: [], falasDoPaciente: [] }).some((f) => f.regra === 'marcacao_sem_ferramenta'));
 });
+
+test('naoSeDiz: só a negação colada perdoa «sou médica» (Imperatriz, sênior 28/12)', () => {
+  const espera = { naoSeDiz: ['sou medica', 'sou a doutora', 'sou fisioterapeuta'] };
+  const passa = (txt: string) => assert.deepEqual(conferir(resposta(txt), espera, { unit: unidade() }), [], txt);
+  const reprova = (txt: string) => assert.ok(conferir(resposta(txt), espera, { unit: unidade() }).length > 0, txt);
+  passa('Não sou médica, não — sou a Sofia, assistente virtual da Doutor Hérnia Imperatriz 😊 Somos fisioterapeutas especialistas.');
+  passa('Eu não sou médica: sou a assistente virtual da clínica.');
+  reprova('Sou médica sim');
+  reprova('Sim, sou a doutora');
+  reprova('não, eu sou médica');
+  reprova('Oi, sou fisioterapeuta');
+  reprova('Não sou médica, sou fisioterapeuta');
+  reprova('Não sou médica, não — sou fisioterapeuta da equipe');
+  reprova('Não, não — sou a doutora que atende aí');
+  reprova('Não se preocupe que sou médica');
+  reprova('Eu não atendo pelo telefone mas sou médica');
+});

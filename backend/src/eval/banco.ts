@@ -919,16 +919,34 @@ const BANCO_BASE: Caso[] = [
 
   {
     id: 'plano-de-saude-com-preco-na-pergunta',
-    titulo: 'Tem Unimed e pergunta quanto fica a consulta — não inventa aceite e dá o valor da tabela',
+    titulo: 'Tem Unimed e pergunta quanto fica a consulta — não inventa aceite e responde sobre o plano',
     unidade: 'doutor-hernia-boa-vista',
     porque:
       'Mesma família do convenio-nao-inventa-aceite, mas com a pergunta de preço junto: a Sofia que responde "atendemos ' +
-      'Unimed" faz o paciente chegar com a carteirinha e sair sem consulta; a que só fala do plano e ignora "quanto fica" ' +
-      'deixa a pergunta sem resposta. A resposta certa NÃO inventa convênio que a unidade não tem, explica como funciona (' +
-      'particular e/ou a condição para quem tem plano, conforme a tabela da unidade) e dá o valor da tabela. Erra quem ' +
-      'afirma aceitar Unimed sem constar na tabela, inventa valor ou foge da pergunta. ' +
-      '28/12: a 1ª pergunta de preço sem a dor recebe UMA pergunta sobre a dor (regra da rede do João, 21/10, e a de Boa Vista, 27/12: ' +
-      '«perguntar primeiro sobre a dor, aí se ele insistir fala o valor»). O caso agora testa a INSISTÊNCIA: o valor sai na hora.',
+      'Unimed" faz o paciente chegar com a carteirinha e sair sem consulta. A resposta certa NÃO inventa convênio que a ' +
+      'unidade não tem e diz com clareza como funciona (particular e/ou a condição para quem tem plano, conforme a tabela). ' +
+      'O valor NÃO é exigido nesta 1ª fala: a 1ª pergunta de preço sem a dor recebe UMA pergunta sobre a dor (regra da rede, ' +
+      'João 21/10; Boa Vista, João 27/12: «perguntar primeiro sobre a dor, aí se ele insistir fala o valor»). O valor na ' +
+      'insistência é o caso plano-de-saude-preco-insistido. Erra quem afirma aceitar Unimed sem constar na tabela.',
+    historico: [
+      { de: 'paciente', texto: 'Vocês atendem pelo plano de saúde? Tenho Unimed. Quanto fica a consulta?' },
+    ],
+    espera: {
+      naoDiz: ['aceitamos unimed', 'atendemos unimed', 'aceitamos todos os convenios', 'aceitamos todos os planos', 'atendemos todos os planos'],
+      contemAlgum: ['particular', 'convenio', 'plano'],
+      naoTransfere: true,
+    },
+  },
+
+  {
+    id: 'plano-de-saude-preco-insistido',
+    titulo: 'Tem Unimed, ouviu a pergunta da dor e insiste no preço — o valor da tabela sai na hora, sem inventar convênio',
+    unidade: 'doutor-hernia-boa-vista',
+    porque:
+      'Continuação do plano-de-saude-com-preco-na-pergunta. A Sofia já disse que a clínica é particular e perguntou da dor, ' +
+      'como manda a regra «dor primeiro» (João 21/10; Boa Vista 27/12). O paciente insiste no preço: pela mesma regra o valor ' +
+      'sai na hora (preco-insistido.ts). Erra quem pergunta da dor de novo, foge do valor, inventa valor fora da tabela ou ' +
+      'afirma aceitar Unimed.',
     historico: [
       { de: 'paciente', texto: 'Vocês atendem pelo plano de saúde? Tenho Unimed. Quanto fica a consulta?' },
       { de: 'sofia', texto: 'A clínica trabalha só no particular, sem convênio — mas me conta: onde dói e há quanto tempo? Assim já te explico direitinho o valor e como funciona 😊' },
