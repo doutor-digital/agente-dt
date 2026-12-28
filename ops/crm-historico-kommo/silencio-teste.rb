@@ -480,6 +480,12 @@ if FASE == 5
   st, igual = rec.call(GRAVAR: nil)
   confere('...também a conferência em seco recusa (não adianta contar para uma caixa que não casaria)', st == 1 && igual, [st, igual].inspect)
   caixa_wa.update_columns(lock_to_single_conversation: true)
+  da_kapso = Conversation.where(inbox_id: caixa_wa.id).order(:id).first
+  antes_da_marca = da_kapso.additional_attributes
+  da_kapso.update_columns(additional_attributes: antes_da_marca.to_h.merge('meta_conversation_id' => 'kapso:5500000000000'))
+  st, igual = rec.call({})
+  confere('caixa que já tem o histórico da Kapso: a rodada é RECUSADA e nada é gravado', st == 1 && igual, [st, igual].inspect)
+  da_kapso.update_columns(additional_attributes: antes_da_marca)
   st, igual = rec.call(LIMITE_CARTOES: 0)
   confere('LIMITE_CARTOES=0 é recusado (não vira «sem limite»)', st == 1 && igual, [st, igual].inspect)
   st, igual = rec.call(ARQUIVO: File.join(TRAB, 'nao-existe.jsonl'))

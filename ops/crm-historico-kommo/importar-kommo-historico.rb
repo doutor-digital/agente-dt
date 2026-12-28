@@ -156,6 +156,11 @@ def achar_caixa(conta)
   # SEM a trava de conversa única (a de Parauapebas tem), a próxima mensagem do paciente abre uma conversa NOVA e o histórico importado fica parado
   # ao lado, sem etapa nem atributos na conversa que a equipe vai usar. Ligue `lock_to_single_conversation` na caixa antes.
   raise ErroNosso, "a caixa #{caixa.id} está com a trava de conversa única DESLIGADA (lock_to_single_conversation): a mensagem do paciente não cairia na conversa importada. Ligue a trava na caixa (como a de Parauapebas) e rode de novo" unless caixa.lock_to_single_conversation
+  # caixa que já recebeu o histórico do WhatsApp (ops/historico-kapso-crm): as varreduras do agente param na 1ª página só dele, e um cartão da Kommo,
+  # que leva a data real, ficaria escondido abaixo
+  if Conversation.where(account_id: conta.id, inbox_id: caixa.id).where("additional_attributes->>'meta_conversation_id' LIKE 'kapso:%'").exists?
+    raise ErroNosso, "a caixa #{caixa.id} já tem o histórico do WhatsApp copiado da Kapso (conversas «kapso:»): a importação da Kommo não entra nela"
+  end
 
   caixa
 end

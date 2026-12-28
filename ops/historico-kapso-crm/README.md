@@ -12,12 +12,16 @@ mkdir -m 700 -p /root/hist-mar                             # a pasta da unidade 
 docker exec $(docker ps -q -f name=ddagent_agent) printenv KAPSO_API_KEY > /root/hist-mar/.k; chmod 600 /root/hist-mar/.k
 python3 $S baixar $U                                       # cache jsonl (600) de TODAS as mensagens do número
 python3 $S medir  $U                                       # corte = created_at da caixa; mostra também o que faltou depois dele
+python3 $S contatos $U                                     # só confere os telefones (novos_com_telefone_ja_existente tem de ser 0)
 python3 $S gravar $U --seco                                # roda tudo e dá ROLLBACK
 python3 $S gravar $U --so-telefone 55XXXXXXXXXXX           # teste em 1 contato
 python3 $S gravar $U                                       # tudo
 bash prova-silencio.sh /root/hist-mar <pnid> <conta> X <T0 = hora do gravar> https://<domínio do CRM da clínica>
 python3 $S desfazer-sql --conta C --caixa X                # só IMPRIME o SQL de desfazer
 ```
+
+**Rode a prova até uns 30 minutos depois do `gravar`**: ela lê o log dos serviços desde T0, e um log de 2 horas ou mais não
+cabe nos 60 s do `docker service logs` (sai «SEM CONTROLE»).
 
 ## Antes do `gravar`
 
@@ -46,8 +50,9 @@ python3 $S desfazer-sql --conta C --caixa X                # só IMPRIME o SQL d
   Chatwoot põe a próxima mensagem do paciente na conversa de **maior id** do contact_inbox. Se o histórico ficasse no mesmo
   contact_inbox da conversa viva, a próxima mensagem do paciente cairia nele e o reabriria. Separado, ele nunca captura
   mensagem nova e as conversas vivas não são tocadas. Na tela ele aparece no contato, em «conversas anteriores».
-  Responder dentro da conversa antiga não chega ao paciente (o destino é inválido): responda na conversa viva.
-- **Contato**: o da conversa viva (wa_id com/sem 9 ou BSUID) → o da conta pelo telefone (importação da Kommo) → só cria se não
+  Responda na conversa viva (o que acontece ao responder dentro da conversa antiga **não foi medido**).
+- **Contato**: o da conversa viva (wa_id com/sem 9, como a Kapso o escreve, ou BSUID) → o da conta pelo telefone, também como a
+  Kapso o escreve (o CRM exige telefone único por conta) → só cria se não
   existir (marcado com `additional_attributes.importado`).
 - **Mídia** vira texto: «[áudio]», «[imagem] legenda», «[vídeo]», «[documento: nome]», «[figurinha]»… O arquivo não é baixado.
   Reação é pulada.

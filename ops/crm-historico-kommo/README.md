@@ -23,6 +23,9 @@ O importador **recusa**:
 
 O telefone vira `contact_inboxes.source_id` (só dígitos, com DDI — o `wa_id` do WhatsApp Cloud) e `contacts.phone_number` (`+…`); o Chatwoot casa as duas formas do celular brasileiro (com e sem o 9) pelas variantes do `BrazilPhoneNormalizer`, e o importador procura nas duas. **Provado** no Chatwoot descartável: o paciente que escreve pelo caminho normal (`Whatsapp::IncomingMessageWhatsappCloudService`) cai no contato importado e na conversa importada (que reabre), inclusive com o `wa_id` sem o 9.
 
+Caixa que já recebeu o histórico do WhatsApp copiado da Kapso (`ops/historico-kapso-crm`, conversas `kapso:`) é **recusada**:
+a Kommo entra antes da Kapso, ou não entra nessa caixa.
+
 ## O que cada cartão vira
 
 - **Contato**: nome + telefone (reaproveita o que já existir na caixa ou na conta com o mesmo telefone; senão cria). Vários cartões do mesmo telefone = **um** contato.

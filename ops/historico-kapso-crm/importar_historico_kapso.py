@@ -12,6 +12,7 @@ Roda no HOSPEDEIRO da VPS do CRM (python3, só biblioteca padrão). Dado de paci
   baixar        --pnid P --pasta D                      baixa TODAS as mensagens do número na Kapso (cache jsonl)
   medir         --pnid P --pasta D --corte ISO          conta o que entraria (só leitura; com --caixa também lê o banco do CRM)
   gravar        --pnid P --pasta D --corte ISO --conta C --caixa X [--so-telefone T] [--limite N] [--seco]
+  contatos      (os mesmos argumentos do gravar)        só confere de quem é cada telefone: não insere nada e termina em ROLLBACK
   desfazer-sql  --conta C --caixa X [--marca M]         só IMPRIME o SQL de desfazer (não executa)
 
 --unidade NOME preenche pnid, conta, caixa, pasta e chave (tabela UNIDADES). Sem --corte, vale o created_at da caixa no Chatwoot.
@@ -99,6 +100,11 @@ def variantes(tel):
     return t, t
 
 
+def canonico(tel):
+    """Forma sem o 9: o mesmo celular nunca vira duas conversas."""
+    return min(variantes(tel), key=len)
+
+
 def texto(m):
     k = m.get('kapso') or {}
     tipo = m.get('type') or ''
@@ -155,12 +161,15 @@ def ler(a, corte_ts):
     por, pulos, tipos, origens = defaultdict(list), Counter(), Counter(), Counter()
     vistos = set()
     fone_do_bsuid = {}  # a mesma pessoa vem ora com telefone, ora só com o BSUID: sem isto viraria duas conversas
+    formas = defaultdict(set)  # como a Kapso escreve cada telefone: é assim que o contato pode já existir (celular «9» + 0-5 não volta pelo variantes)
     with open(cache_de(a.pasta, a.pnid)) as f:
         for linha in f:
             m = json.loads(linha)
             tel, bsuid = de_quem(m)
-            if tel and bsuid:
-                fone_do_bsuid[bsuid] = tel
+            if tel:
+                formas[canonico(tel)].add(tel)
+                if bsuid:
+                    fone_do_bsuid[bsuid] = tel
     with open(cache_de(a.pasta, a.pnid)) as f:
         for linha in f:
             m = json.loads(linha)
@@ -177,7 +186,7 @@ def ler(a, corte_ts):
             entrada = k.get('direction') == 'inbound'
             bruto, bsuid = de_quem(m)
             bruto = bruto or fone_do_bsuid.get(bsuid, '')
-            tel = min(variantes(bruto), key=len)  # forma canônica (sem o 9): o mesmo celular nunca vira duas conversas
+            tel = canonico(bruto)
             chave = tel or bsuid
             if not chave:
                 pulos['sem_contato'] += 1
@@ -192,7 +201,8 @@ def ler(a, corte_ts):
             origens[k.get('origin') or '?'] += 1
             por[chave].append(dict(wamid=wamid, tel=tel, bsuid=bsuid, nome=(k.get('contact_name') or '').strip(),
                                    entrada=entrada, texto=t, ts=ts, origem=k.get('origin') or '',
-                                   fone=bruto, falhou=k.get('status') == 'failed'))
+                                   fone=bruto, falhou=k.get('status') == 'failed',
+                                   formas=','.join(sorted(formas.get(tel, ())))))
     return por, pulos, tipos, origens
 
 
@@ -224,7 +234,7 @@ def medir(a):
 SQL = r"""
 \set ON_ERROR_STOP on
 BEGIN;
-CREATE TEMP TABLE kh (wamid text, chave text, v1 text, v2 text, bsuid text, nome text, entrada boolean, conteudo text, em timestamp, origem text, fone text, falhou boolean) ON COMMIT DROP;
+CREATE TEMP TABLE kh (wamid text, chave text, v1 text, v2 text, bsuid text, nome text, entrada boolean, conteudo text, em timestamp, origem text, fone text, falhou boolean, formas text) ON COMMIT DROP;
 COPY kh FROM STDIN WITH (FORMAT csv);
 {dados}\.
 -- travas: a caixa tem de ser desta conta e deste número, e não pode ter conversa mais velha que o corte
@@ -247,7 +257,8 @@ $travas$;
 -- idempotência: wamid que já está na caixa (de rodada anterior OU da caixa viva) não entra de novo
 DELETE FROM kh WHERE EXISTS (SELECT 1 FROM messages m WHERE m.inbox_id = {caixa} AND m.source_id = kh.wamid);
 CREATE TEMP TABLE kc ON COMMIT DROP AS
-  SELECT chave, COALESCE(max(fone) FILTER (WHERE entrada), max(fone)) fone, max(v1) v1, max(v2) v2, max(bsuid) bsuid, max(nome) nome, min(em) primeira, max(em) ultima, count(*) n,
+  SELECT chave, COALESCE(max(fone) FILTER (WHERE entrada), max(fone)) fone,
+         COALESCE(string_to_array(max(formas), ','), '{{}}') formas, max(v1) v1, max(v2) v2, max(bsuid) bsuid, max(nome) nome, min(em) primeira, max(em) ultima, count(*) n,
          NULL::bigint contact_id, NULL::bigint ci_id, NULL::bigint conv_id, false contato_novo, false conversa_nova
   FROM kh GROUP BY chave;
 -- contact_inbox do histórico (rodada anterior)
@@ -255,10 +266,22 @@ UPDATE kc SET ci_id = ci.id, contact_id = ci.contact_id FROM contact_inboxes ci
   WHERE ci.inbox_id = {caixa} AND ci.source_id = CASE WHEN kc.v1 <> '' THEN '0' || kc.v1 ELSE 'kh-' || kc.chave END;
 -- contato da conversa viva na caixa (pelo wa_id com/sem 9 ou BSUID)
 UPDATE kc SET contact_id = (SELECT ci.contact_id FROM contact_inboxes ci WHERE ci.inbox_id = {caixa}
-    AND ci.source_id IN (kc.v1, kc.v2, kc.bsuid) AND ci.source_id <> '' ORDER BY ci.id LIMIT 1) WHERE contact_id IS NULL;
--- contato da conta pelo telefone (importação da Kommo)
+    AND (ci.source_id IN (kc.v1, kc.v2, kc.bsuid) OR ci.source_id = ANY(kc.formas)) AND ci.source_id <> '' ORDER BY ci.id LIMIT 1) WHERE contact_id IS NULL;
+-- contato da conta pelo telefone (importação da Kommo ou conversa viva), também como a Kapso o escreve: o CRM exige telefone único por conta
 UPDATE kc SET contact_id = (SELECT min(c.id) FROM contacts c WHERE c.account_id = {conta}
-    AND c.phone_number IN ('+' || kc.v1, '+' || kc.v2)) WHERE contact_id IS NULL AND kc.v1 <> '';
+    -- um só `= ANY(array)`: com OR e subconsulta o índice do telefone não é usado (2 min em 3.400 pessoas)
+    AND c.phone_number = ANY (ARRAY['+' || kc.v1, '+' || kc.v2] || ARRAY(SELECT '+' || f FROM unnest(kc.formas) f)))
+  WHERE contact_id IS NULL AND kc.v1 <> '';
+-- conferência: `regra_antiga_duplicaria` = sem a forma da Kapso nasceria contato com telefone que já existe; `novos_com_telefone_ja_existente` tem de ser 0
+SELECT 'CONTATOS ' || json_build_object('pessoas', count(*), 'achados', count(*) FILTER (WHERE kc.contact_id IS NOT NULL),
+  'novos', count(*) FILTER (WHERE kc.contact_id IS NULL),
+  'novos_com_telefone_ja_existente', count(*) FILTER (WHERE kc.contact_id IS NULL AND e.ja),
+  'regra_antiga_duplicaria', count(*) FILTER (WHERE e.ja AND kc.ci_id IS NULL
+     AND NOT EXISTS (SELECT 1 FROM contact_inboxes ci WHERE ci.inbox_id = {caixa} AND ci.source_id IN (kc.v1, kc.v2, kc.bsuid) AND ci.source_id <> '')
+     AND NOT EXISTS (SELECT 1 FROM contacts c WHERE c.account_id = {conta} AND kc.v1 <> '' AND c.phone_number IN ('+' || kc.v1, '+' || kc.v2))))
+  FROM kc CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM contacts c WHERE c.account_id = {conta}
+     AND c.phone_number = NULLIF('+' || COALESCE(NULLIF(kc.fone, ''), kc.v1), '+')) AS ja) e;
+--@SO-CONTATOS
 -- só cria contato quem não existe em lugar nenhum
 WITH ins AS (
   INSERT INTO contacts (name, phone_number, account_id, created_at, updated_at, additional_attributes, custom_attributes, contact_type, last_activity_at)
@@ -376,11 +399,15 @@ def gravar(a):
     for c in chaves:
         for m in sorted(por[c], key=lambda x: x['ts']):
             v1, v2 = variantes(m['tel'])
-            w.writerow([m['wamid'], c, v1, v2, m['bsuid'], sem_fim_de_copy(m['nome']), 't' if m['entrada'] else 'f', sem_fim_de_copy(m['texto']), utc(m['ts']), m['origem'], m['fone'], 't' if m['falhou'] else 'f'])
+            w.writerow([m['wamid'], c, v1, v2, m['bsuid'], sem_fim_de_copy(m['nome']), 't' if m['entrada'] else 'f', sem_fim_de_copy(m['texto']), utc(m['ts']), m['origem'], m['fone'], 't' if m['falhou'] else 'f', m['formas']])
     sql = SQL.format(dados=buf.getvalue(), conta=int(a.conta), caixa=int(a.caixa), marca=a.marca.replace("'", ''),
                      pnid=str(int(a.pnid)), corte=utc(corte_de(a.corte)),
                      fim='ROLLBACK' if a.seco else 'COMMIT')
-    print(f'{"SECO (ROLLBACK no fim)" if a.seco else "GRAVANDO"}: {len(chaves)} conversa(s), {sum(len(por[c]) for c in chaves)} mensagem(ns) lidas; pulos {dict(pulos)}', flush=True)
+    if a.acao == 'contatos':
+        sql = sql[:sql.index('--@SO-CONTATOS')] + 'ROLLBACK;\n'
+        print(f'SÓ CONTATOS (não insere nada): {len(chaves)} pessoa(s)', flush=True)
+    else:
+        print(f'{"SECO (ROLLBACK no fim)" if a.seco else "GRAVANDO"}: {len(chaves)} conversa(s), {sum(len(por[c]) for c in chaves)} mensagem(ns) lidas; pulos {dict(pulos)}', flush=True)
     r = psql(sql)
     sys.stdout.write(r.stdout)
     if r.returncode != 0:
@@ -399,6 +426,9 @@ DELETE FROM alvo WHERE EXISTS (SELECT 1 FROM messages WHERE conversation_id = al
 -- ou mexeu sem escrever (campo do cartão, responsável, outra etiqueta)
 DELETE FROM alvo WHERE EXISTS (SELECT 1 FROM conversations c WHERE c.id = alvo.id AND (coalesce(c.custom_attributes, '{{}}'::jsonb) <> '{{}}'::jsonb
   OR c.assignee_id IS NOT NULL OR coalesce(c.cached_label_list, '') <> 'historico'));
+-- ou entrou como participante, ou alguém foi mencionado nela
+DELETE FROM alvo WHERE EXISTS (SELECT 1 FROM conversation_participants WHERE conversation_id = alvo.id)
+  OR EXISTS (SELECT 1 FROM mentions WHERE conversation_id = alvo.id);
 DELETE FROM messages WHERE inbox_id = {x} AND additional_attributes->>'importado' = '{m}' AND conversation_id IN (SELECT id FROM alvo);
 DELETE FROM taggings WHERE taggable_type = 'Conversation' AND taggable_id IN (SELECT id FROM alvo);
 DELETE FROM conversations WHERE id IN (SELECT id FROM alvo);
@@ -413,7 +443,7 @@ COMMIT;""")
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('acao', choices=['baixar', 'medir', 'gravar', 'desfazer-sql'])
+    p.add_argument('acao', choices=['baixar', 'medir', 'contatos', 'gravar', 'desfazer-sql'])
     p.add_argument('--unidade', choices=sorted(UNIDADES))
     p.add_argument('--pnid'); p.add_argument('--pasta'); p.add_argument('--corte', help='ISO com fuso, ex. 2026-12-23T15:50:00-03:00')
     p.add_argument('--conta'); p.add_argument('--caixa'); p.add_argument('--marca', default=MARCA_PADRAO)
@@ -428,10 +458,10 @@ def main():
                 sys.exit(f'--{campo} {dado} não bate com --unidade {a.unidade} ({u[campo]})')
             setattr(a, campo, u[campo])
         a.corte = a.corte or u.get('corte')
-    if not a.corte and a.acao in ('medir', 'gravar') and a.conta and a.caixa:
+    if not a.corte and a.acao in ('medir', 'contatos', 'gravar') and a.conta and a.caixa:
         a.corte = corte_da_caixa(a.conta, a.caixa)
-    if a.acao == 'gravar' and not (a.pnid and a.pasta and a.conta and a.caixa and a.corte):
-        sys.exit('gravar exige --conta --caixa --corte (e --unidade, ou --pnid --pasta)')
+    if a.acao in ('gravar', 'contatos') and not (a.pnid and a.pasta and a.conta and a.caixa and a.corte):
+        sys.exit(f'{a.acao} exige --conta --caixa --corte (e --unidade, ou --pnid --pasta)')
     if a.acao in ('baixar', 'medir') and not (a.pnid and a.pasta):
         sys.exit(f'{a.acao} exige --unidade, ou --pnid --pasta')
     if a.acao == 'medir' and not a.corte:
@@ -441,7 +471,7 @@ def main():
         sys.exit('desfazer-sql exige --conta (ou --unidade) e --caixa')
     if a.corte and datetime.fromisoformat(a.corte.replace('Z', '+00:00')).tzinfo is None:
         sys.exit('--corte precisa do fuso (ex. -03:00)')
-    {'baixar': baixar, 'medir': medir, 'gravar': gravar, 'desfazer-sql': desfazer_sql}[a.acao](a)
+    {'baixar': baixar, 'medir': medir, 'contatos': gravar, 'gravar': gravar, 'desfazer-sql': desfazer_sql}[a.acao](a)
 
 
 if __name__ == '__main__':

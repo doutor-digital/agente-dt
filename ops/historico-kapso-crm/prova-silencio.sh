@@ -32,6 +32,7 @@ echo "== banco do CRM"
 for par in "mensagens sem a marca nas importadas|select count(*) from messages where conversation_id in ($IDS) and coalesce(additional_attributes->>'importado','') = ''" \
            "notificações sobre as importadas|select count(*) from notifications where primary_actor_type = 'Conversation' and primary_actor_id in ($IDS)" \
            "eventos de relatório das importadas|select count(*) from reporting_events where conversation_id in ($IDS)" \
+           "contatos novos com telefone que já existia|select count(*) from contacts c where c.account_id = $CONTA and c.additional_attributes->>'importado' = '$MARCA' and c.phone_number <> '' and exists (select 1 from contacts o where o.account_id = c.account_id and o.id <> c.id and o.phone_number = c.phone_number)" \
            "importadas que não estão resolvidas|select count(*) from conversations where id in ($IDS) and status <> 1"; do
   zero "$(echo "${par#*|};" | cw)" "${par%%|*}"
 done
