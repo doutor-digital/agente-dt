@@ -38,7 +38,7 @@ import {
   type KommoDaOrganizacao,
   type Registro,
 } from './organizacao-ia-worker.js';
-import { relatorioLigado } from './organizacao-ia-relatorio.js';
+import { relatorioLigado, partesDoRelatorio, blocoDoCartao } from './organizacao-ia-relatorio.js';
 import { lerConfigDaUnidade, parametrosDe, SUGESTOES_DA_UNIDADE } from './organizacao-ia-config.js';
 import type { FatosBrutos } from './organizacao-ia-regras.js';
 
@@ -414,9 +414,88 @@ test('anti-regravação: o campo que já gravei 2 vezes em 24 h não é gravado 
   m.registros = [gravou(5), gravou(8)];
   assert.equal(gravacoesDoCampo(m.registros, 'qualificacao', AGORA), MAX_GRAVACOES_POR_CAMPO_DIA);
   assert.deepEqual(ultimosMeus(m.registros), { qualificacao: 'Morno' });
-  m.leads.set(1, lead(1, { campos: { 1: 'Morno' } }));
+  // troca lateral (o meu Frio viraria Morno): o teto segura
+  const t = 'Tenho dor lombar há 2 anos';
+  poeLead(1, [fala('PACIENTE', AD, hora(3)), fala('PACIENTE', t, hora(2))], { dor_tratada: 'sim', trecho_dor: t });
+  m.registros = [gravou(5), gravou(8)].map((r) => ({ ...r, plano: { mudancas: [{ tipo: 'campo' as const, campo: 'qualificacao' as const, antes: null, depois: 'Frio', porque: 'x' }], pulos: [], temperatura: null } }));
+  m.leads.set(1, lead(1, { campos: { 1: 'Frio' } }));
   await rodarUnidade(unidade(), 'durante', deps());
   assert.ok(!m.escritas.some((e) => /"field_id":1,/.test(e)), 'a qualificação não foi regravada');
+});
+
+test('subir para Quente com os 3 critérios NÃO conta no teto: Frio → Morno → Quente no mesmo dia grava o Quente', async () => {
+  m.estado = 'ligado';
+  const gravou = (h: number, depois: string): Registro => ({
+    unitId: 'u-doutor-hernia-salto', kommoLeadId: 1, modo: 'ligado', rodada: 'durante', criadoEm: new Date(AGORA.getTime() - h * 3_600_000), ultimaMsgId: 'x', ultimaMsgEm: new Date(hora(9) * 1000), etapaAntes: 'EM QUALIFICAÇÃO', etapaDepois: null,
+    resultado: 'aplicou', motivoPulo: null, fatos: null, plano: { mudancas: [{ tipo: 'campo', campo: 'qualificacao', antes: null, depois, porque: 'x' }], pulos: [], temperatura: null }, aplicado: { feito: ['qualificacao'], falhou: [] }, modelo: null, tokensEntrada: null, tokensSaida: null, custoUsd: null, duracaoMs: null,
+  });
+  poeLead(1, CONVERSA_QUENTE(), BRUTOS_QUENTE, { campos: { 1: 'Morno' } });
+  m.registros = [gravou(1, 'Morno'), gravou(2, 'Frio')];
+  await rodarUnidade(unidade(), 'durante', deps());
+  assert.ok(m.escritas.some((e) => /"field_id":1,"values":\[\{"enum_id":10/.test(e)), m.escritas.join(' | '));
+});
+
+test('cenário do sênior: só o anúncio (10:40), a dor (11:40), cidade e horário (12:40) → o Quente entra na mesma hora', async () => {
+  m.estado = 'ligado';
+  const base = hora(5);
+  let qual: number | null = null;
+  const nomes: Record<number, string> = { 10: 'Quente', 11: 'Morno', 12: 'Frio' };
+  const gravadas: string[] = [];
+  const t2 = 'Tenho dor lombar há 2 anos';
+  const t3 = 'Moro em Salto, quero agendar a avaliação, tem horário amanhã?';
+  const passos: Array<[FalaDaConversa[], FatosBrutos]> = [
+    [[fala('PACIENTE', AD, base), fala('SOFIA', 'Bom dia! Com quem eu falo?', base + 60)], {}],
+    [[fala('PACIENTE', t2, base + 3600)], { dor_tratada: 'sim', trecho_dor: t2 }],
+    [[fala('PACIENTE', t3, base + 7200)], { dor_tratada: 'sim', trecho_dor: t2, cidade: 'Salto', trecho_cidade: t3, quer_avaliar: 'sim', trecho_intencao: t3 }],
+  ];
+  const falas: FalaDaConversa[] = [];
+  for (const [i, [novas, brutos]] of passos.entries()) {
+    falas.push(...novas);
+    poeLead(1, [...falas], brutos, qual ? { campos: { 1: nomes[qual] } } : {});
+    const d = deps();
+    d.agora = () => new Date((base + i * 3600 + 40 * 60) * 1000);
+    m.escritas = [];
+    await rodarUnidade(unidade(), 'durante', d);
+    const achou = /"field_id":1,"values":\[\{"enum_id":(\d+)/.exec(m.escritas.join(' '));
+    if (achou) {
+      qual = Number(achou[1]);
+      gravadas.push(nomes[qual]);
+    }
+  }
+  assert.deepEqual(gravadas, ['Morno', 'Quente']);
+});
+
+test('Frio de quem não respondeu só é gravado depois de `horas_nao_interagiu`; antes a qualificação fica como está', async () => {
+  m.estado = 'ligado';
+  const so = (h: number) => [fala('PACIENTE', AD, hora(h)), fala('SOFIA', 'Bom dia! Com quem eu falo?', hora(h) + 60)];
+  poeLead(2, so(1), {}, {}, hora(1));
+  await rodarUnidade(unidade(), 'durante', deps());
+  assert.equal(m.escritas.length, 0, m.escritas.join(' | '));
+  // a varredura final, sem mensagem nova, passado o prazo
+  const d = deps();
+  d.agora = () => new Date(AGORA.getTime() + 25 * 3_600_000);
+  d.contaTemNoFollowUp = async () => false; // sem PERDIDO: só o campo
+  await rodarUnidade(unidade(), 'final', d);
+  assert.ok(m.escritas.some((e) => /"field_id":1,"values":\[\{"enum_id":12/.test(e)), m.escritas.join(' | '));
+});
+
+test('relatório com 30 cartões sai em partes de até 1500 letras, sem cortar cartão no meio e sem sumir nenhum', async () => {
+  const blocos = Array.from({ length: 30 }, (_, i) => blocoDoCartao(`https://doutorherniasalto.kommo.com/leads/detail/${1000 + i}`, 1000 + i, 'Maria S.', ['★ Qualificação: Morno → Quente', 'Etapa: EM QUALIFICAÇÃO → EM ESPERA (retomar em 29/12/2026)']));
+  const partes = partesDoRelatorio(blocos);
+  assert.ok(partes.length > 1, `${partes.length} parte`);
+  assert.ok(partes.every((p) => p.length <= 1500), partes.map((p) => p.length).join(','));
+  for (const b of blocos) assert.equal(partes.filter((p) => p.includes(b)).length, 1);
+});
+
+test('relatório grande: cada parte vai ao grupo', async () => {
+  m.estado = 'ligado';
+  m.relatorioLigado = true;
+  for (let i = 1; i <= MAX_ESCRITAS; i++) poeLead(i, CONVERSA_QUENTE(), BRUTOS_QUENTE, { campos: { 1: 'Morno' } });
+  const u = unidade('doutor-hernia-salto', { kommoSubdomain: 'subdominio-bem-comprido-para-encher-a-mensagem-do-grupo-da-secretaria-de-salto-e-passar-do-limite', pipelineIntents: { organizacao_ia: { grupo_relatorio: '120363415681041746@g.us' } } as never });
+  await rodarUnidade(u, 'durante', deps());
+  assert.ok(m.relatorios.length > 1, `${m.relatorios.length} mensagem`);
+  assert.ok(m.relatorios.every((r) => r.texto.length <= 1500));
+  for (let i = 1; i <= MAX_ESCRITAS; i++) assert.ok(m.relatorios.some((r) => r.texto.includes(`/leads/detail/${i}\n`)), `cartão ${i}`);
 });
 
 // ── tetos ───────────────────────────────────────────────────────────────────────────────────────────────────

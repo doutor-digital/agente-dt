@@ -220,6 +220,8 @@ export interface ResultadoDaTemperatura {
   porque: string;
   /** o que ficou faltando para Quente (vazio quando é Quente ou Frio) */
   faltou: string[];
+  /** Frio só porque o paciente ainda não disse nada: antes de `horasNaoInteragiu` não é gravado */
+  semResposta?: true;
 }
 
 export function moraNaRegiao(cidades: readonly string[], cidadeDita: string | null, cidadeDoCartao: string | null): MoraNaRegiao {
@@ -256,7 +258,7 @@ export function classificarTemperatura(
   if (FRIO_POR_SITUACAO.has(f.situacao)) return { temperatura: 'Frio', porque: `a conversa mostra que não é caso agora (${rotuloDaSituacao(f.situacao)})`, faltou: [] };
   if (f.querAvaliar === 'nao') return { temperatura: 'Frio', porque: 'o paciente disse que não quer marcar a avaliação', faltou: [] };
   if (f.dorTratada === 'nao') return { temperatura: 'Frio', porque: 'a dor que ele descreve não é a que a clínica trata', faltou: [] };
-  if (conversa.falasSubstantivas === 0) return { temperatura: 'Frio', porque: 'não disse nada além do texto do anúncio ou de um cumprimento', faltou: [] };
+  if (conversa.falasSubstantivas === 0) return { temperatura: 'Frio', porque: 'não disse nada além do texto do anúncio ou de um cumprimento', faltou: [], semResposta: true };
 
   // a cidade escrita por inteiro vale mais que o cartão (que pode ter saído da mesma frase, cortada)
   const mora = config.cidades.length === 0 ? 'nao_sei' : moraNaRegiao(config.cidades, f.cidadeIncerta ?? f.cidade, cidadeDoCartao);
@@ -409,6 +411,8 @@ export function montarPlano(e: EntradaDoPlano): Plano {
   } else if (!VAZIO(atual) && !VAZIO(meu) && atual !== meu) {
     // alguém (SDR, Sofia, outro robô) mudou DEPOIS de mim: a decisão dele vale (dois escritores no mesmo campo = regravação eterna)
     pulos.push({ oQue: 'qualificacao', porque: `alguém mudou para «${atual}» depois que eu gravei «${meu}»: respeito` });
+  } else if (temp.semResposta && (conversa.primeiraEm === null || e.cal.agora - conversa.primeiraEm < config.horasNaoInteragiu * 3600)) {
+    pulos.push({ oQue: 'qualificacao', porque: `ainda sem resposta do paciente: só vira Frio ${config.horasNaoInteragiu} h depois da 1ª mensagem` });
   } else if (VAZIO(atual)) {
     escreveQ(null, temp.porque);
   } else if (atual === temp.temperatura) {

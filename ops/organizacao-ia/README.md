@@ -73,11 +73,11 @@ Não são «regra» e ficam em variável de ambiente (ajuste sem mexer em regra)
 
 ## Medir depois de ligar (código mesclado não é código provado)
 
-`medir.sql`: leituras e custo por unidade; **regravação** (mais de 2 gravações do mesmo campo no mesmo cartão em 24 h: esperado 0 linhas — dois escritores na ★ Qualificação, `preenche-campos` e a Sofia, é o risco); falhas ao gravar; distribuição Quente/Morno/Frio; mudanças de etapa por alvo. E no n8n: `capi_envios` com `LeadSubmitted` só para Quente depois do patch; `capi_envios` novos nos cartões movidos = só o esperado; 0 mensagem de saída nos cartões movidos (`provar.sh` da arrumação de 18/12 serve).
+`medir.sql`: leituras e custo por unidade; **regravação** (mais de 2 gravações do mesmo campo no mesmo cartão em 24 h: esperado 0 linhas, salvo a ★ que subiu para Quente, que não conta no teto — dois escritores na ★ Qualificação, `preenche-campos` e a Sofia, é o risco); falhas ao gravar; distribuição Quente/Morno/Frio; mudanças de etapa por alvo. E no n8n: `capi_envios` com `LeadSubmitted` só para Quente depois do patch; `capi_envios` novos nos cartões movidos = só o esperado; 0 mensagem de saída nos cartões movidos (`provar.sh` da arrumação de 18/12 serve).
 
 ## Dois escritores no mesmo campo (a armadilha)
 
-★ Qualificação já tem `preenche-campos` (só campo vazio, espera 6 h) e a Sofia. Aqui: **só preenche vazio; só SOBE para Quente com os três critérios provados; esfria Morno→Frio só quando a própria regra manda o cartão para PERDIDO; nunca rebaixa Quente (chave `rebaixa_quente`, desligada); respeita quem mudou DEPOIS de mim (compara com o que gravei); no máximo 2 gravações por campo e cartão em 24 h.** Os outros três campos só preenchem vazio.
+★ Qualificação já tem `preenche-campos` (só campo vazio, espera 6 h) e a Sofia. Aqui: **só preenche vazio; só SOBE para Quente com os três critérios provados; Morno parado fica Morno: só o Frio parado vai a PERDIDO (28/12); nunca rebaixa Quente (chave `rebaixa_quente`, desligada); respeita quem mudou DEPOIS de mim (compara com o que gravei); no máximo 2 gravações por campo e cartão em 24 h (subir para Quente não conta); Frio de quem não respondeu só depois de `horas_nao_interagiu`.** Os outros três campos só preenchem vazio.
 
 ## Custo (medido e estimado)
 

@@ -14,8 +14,9 @@
  * sem a chave `organizacao-ia` em «ligado» na unidade. Em «seco» a conversa é lida e a IA RODA (centavos); só o Kommo não é tocado.
  *
  * DOIS ESCRITORES NO MESMO CAMPO: a ★ Qualificação também é escrita por `preenche-campos` (só campo vazio) e pela Sofia. Aqui:
- * nunca sobrescreve valor de outro escritor, exceto SUBIR para Quente com os três critérios provados (ou esfriar o que a própria regra
- * manda para PERDIDO); se alguém mudou o campo DEPOIS de mim, respeito; no máximo 2 gravações por campo e cartão em 24 h.
+ * nunca sobrescreve valor de outro escritor, exceto SUBIR para Quente com os três critérios provados. Morno parado fica Morno: só o
+ * Frio parado vai a PERDIDO (João, 28/12). Se alguém mudou o campo DEPOIS de mim, respeito; no máximo 2 gravações por campo e cartão
+ * em 24 h (subir para Quente não conta).
  *
  * IDEMPOTÊNCIA: o diário (`organizacao_ia_registros`) guarda a última mensagem lida e os fatos. Conversa sem mensagem nova NÃO volta
  * à IA (reaproveita os fatos e só refaz a conta, que depende do relógio); plano igual ao anterior não gera linha nova.
@@ -47,7 +48,7 @@ import { ETAPA } from './franquia-move.js';
 import { agoraLocalISO } from '../agent/consulta-que-passou.js';
 import { instrucao, montarPedido, lerFatosBrutos } from './organizacao-ia-leitura.js';
 import { parametrosParaProducao, UNIDADES_DA_ORGANIZACAO, type ConfigDaUnidade, type ResultadoDaConfig } from './organizacao-ia-config.js';
-import { ajustesNoPreenchido, blocoDoCartao, textoDoRelatorio, enviarRelatorio, relatorioLigado } from './organizacao-ia-relatorio.js';
+import { ajustesNoPreenchido, blocoDoCartao, partesDoRelatorio, enviarRelatorio, relatorioLigado } from './organizacao-ia-relatorio.js';
 import { linkDoCartao } from './exame-de-imagem.js';
 import {
   NOME_DO_CAMPO,
@@ -610,9 +611,10 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
       // 7) o plano
       const cartao = cartaoParaOrganizar({ unit, lead: l, funis, campos, registros: meus, agoraEpoch, pausarIaFieldId, contaTemNoFollowUp: temNoFollowUp, consultaNaFranquia });
       const plano = montarPlano({ cartao, fatos, conversa: resumoConversa, cal: { hoje: dataLocalISO(agora, tz), agora: agoraEpoch, diasDaAgenda: unit.spineAgendaDays ?? [1, 2, 3, 4, 5] }, config });
-      // anti-regravação: o campo que já gravei 2 vezes nas últimas 24 h não é gravado de novo
+      // anti-regravação: o campo que já gravei 2 vezes nas últimas 24 h não é gravado de novo. SUBIR para Quente não entra no teto:
+      // barrar isso atrasava (ou perdia) o aviso de lead quente; descer e trocar de lado continuam contidos
       plano.mudancas = plano.mudancas.filter((m) => {
-        if (m.tipo !== 'campo') return true;
+        if (m.tipo !== 'campo' || (m.campo === 'qualificacao' && m.depois === 'Quente')) return true;
         if (gravacoesDoCampo(meus, m.campo, agora) < MAX_GRAVACOES_POR_CAMPO_DIA) return true;
         plano.pulos.push({ oQue: m.campo, porque: `já gravei este campo ${MAX_GRAVACOES_POR_CAMPO_DIA} vezes nas últimas 24 h neste cartão: parei para não brigar com outro escritor` });
         return false;
@@ -687,7 +689,16 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
   }
   if (relatados.length && deps.relatorio.ligado(unit.slug)) {
     if (!config.grupoDoRelatorio) logger.warn({ unit: unit.slug }, 'organizacao-ia: relatório ligado sem `grupo_relatorio` nos parâmetros — não mandei (o texto está no diário)');
-    else if (!(await deps.relatorio.enviar(config.grupoDoRelatorio, textoDoRelatorio(relatados)).catch(() => false))) logger.warn({ unit: unit.slug, cartoes: relatados.length }, 'organizacao-ia: o relatório não saiu (o texto está no diário)');
+    else {
+      // em partes: a Evolution corta em 1500 letras e responde ok
+      const partes = partesDoRelatorio(relatados);
+      let falharam = 0;
+      for (const parte of partes) {
+        if (!(await deps.relatorio.enviar(config.grupoDoRelatorio, parte).catch(() => false))) falharam++;
+        await deps.pausa(PAUSA_ESCRITA_MS);
+      }
+      if (falharam) logger.warn({ unit: unit.slug, cartoes: relatados.length, partes: partes.length, falharam }, 'organizacao-ia: parte do relatório não saiu (o texto está no diário)');
+    }
   }
   return resumo;
 }
