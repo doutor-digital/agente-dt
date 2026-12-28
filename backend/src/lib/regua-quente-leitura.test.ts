@@ -4,7 +4,7 @@ import type { LeadFieldRule, Unit } from '@prisma/client';
 import { _semearParaTeste } from './automacoes-estado.js';
 import { _limparTurnosParaTeste, registrarMarcacaoDaIa } from './marcacao-da-ia-no-turno.js';
 import { prisma } from './prisma.js';
-import { aplicarReguaNaEscrita, montarTurnos, PASSO_SEGUROU, PASSO_SUBIU, subirQuemProvouDepois } from './regua-quente-leitura.js';
+import { aplicarReguaNaEscrita, montarTurnos, PASSO_SECO_ACEITA, PASSO_SECO_SEGURA, PASSO_SEGUROU, PASSO_SUBIU, subirQuemProvouDepois } from './regua-quente-leitura.js';
 
 const unit = { id: 'u1', slug: 'doutor-hernia-salto' } as Unit;
 const rule = {
@@ -26,6 +26,9 @@ const trace = (fala: string, resposta: string | null, titulos: string[] = []) =>
   leituras++;
   return linhas;
 };
+// a consulta curta: há passo «segurou» em algum rastro?
+(prisma.executionStep as unknown as { findFirst: unknown }).findFirst = async () =>
+  (linhas as Array<{ steps: Array<{ title: string }> }>).some((l) => l.steps.some((s) => s.title.startsWith(PASSO_SEGUROU))) ? { id: 'p' } : null;
 (prisma.leadFieldRule as unknown as { findMany: unknown }).findMany = async () => [rule];
 
 let cartao = '';
@@ -36,8 +39,8 @@ const kommo = {
   setLeadCustomFieldValue: async (...a: unknown[]) => void gravado.push(a[3]),
 } as never;
 const recorder = { step: async (s: { title: string }) => void passos.push(s.title) } as never;
-// a prova: perguntou o valor depois de contar a dor
-const PROVA = [trace('dói a lombar', 'Entendi.'), trace('Qual o valor da consulta?', null)];
+// a prova: aceitou um dos horários oferecidos
+const PROVA = [trace('dói a lombar', 'Tenho amanhã às 9h ou às 15h. Qual fica melhor?'), trace('pode ser às 15h', null)];
 const escrever = () => aplicarReguaNaEscrita({ unit, rule, value: 'Quente', leadId: 1, kommo, recorder });
 
 beforeEach(() => {
@@ -70,7 +73,7 @@ test('modo seco: grava o que o modelo pediu, só anota, e o fim do turno não so
   cartao = 'Morno';
   assert.deepEqual(await escrever(), { acao: 'gravar', valor: 'Quente' });
   assert.equal(passos.length, 1);
-  assert.ok(passos[0]!.startsWith('SECO: a régua do Quente gravaria Morno'));
+  assert.ok(passos[0]!.startsWith(PASSO_SECO_SEGURA));
   assert.equal(await subirQuemProvouDepois({ unit, leadId: 1, kommo, recorder }), false);
   assert.deepEqual(gravado, []);
 });
@@ -84,6 +87,19 @@ test('marcação da IA no mesmo turno: não rebaixa', async () => {
 test('cartão que já está Quente não desce', async () => {
   cartao = 'Quente';
   assert.equal((await escrever()).acao, 'nao-gravar');
+});
+
+test('modo seco anota também o aceite, com a prova', async () => {
+  _semearParaTeste([{ slug: unit.slug, automacao: 'regua-quente', estado: 'seco' }]);
+  linhas = PROVA;
+  assert.deepEqual(await escrever(), { acao: 'gravar', valor: 'Quente' });
+  assert.deepEqual(passos, [`${PASSO_SECO_ACEITA} (escolheu entre os horários oferecidos)`]);
+});
+
+test('quem nunca foi segurado sai na consulta curta, sem ler o histórico', async () => {
+  linhas = PROVA;
+  assert.equal(await subirQuemProvouDepois({ unit, leadId: 1, kommo, recorder }), false);
+  assert.equal(leituras, 0);
 });
 
 test('falha ao ler a conversa: vale o do modelo', async () => {

@@ -7,18 +7,15 @@
  * A régua: **Quente = prova de que quer marcar**, e não é de outra região.
  *  1. marcou, remarcou, confirmou ou escolheu um horário que a franquia recusou (`sinaisDosPassos`, sem contar a consulta de horários,
  *     que a Sofia faz por conta própria); ou
- *  2. aceitou um horário que a Sofia ofereceu (`pacienteAceitouHorario`, aceite estrito); ou
- *  3. perguntou o valor da consulta depois de contar a dor.
- * Em 2 e 3 a fala só conta DEPOIS da 1ª resposta da clínica: a 1ª mensagem é o texto pronto do anúncio (mesma regra do
- * `preco-depois-da-dor`). Sem prova, o «Quente» vira «Morno» — que segue gerando `LeadSubmitted`. Errar para Morno é o lado barato.
+ *  2. aceitou um horário que a Sofia ofereceu (`pacienteAceitouHorario`, aceite estrito).
+ * Sem prova, o «Quente» vira «Morno» — que segue gerando `LeadSubmitted`. Errar para Morno é o lado barato.
  *
- * NÃO existe «pediu para marcar» por texto livre, de propósito (28/12): reprovou duas vezes em revisão por frases que viravam «Quente»
- * («não sei se quero marcar», «quero marcar, mas…», «queria uma vaga de emprego»). Regra da casa: apagar, não remendar.
+ * NÃO há prova por fala livre, de propósito (28/12). «Pediu para marcar» e «perguntou o valor depois de contar a dor» saíram:
+ * reprovaram em revisão por frases que viravam «Quente» («quero marcar, mas…», «não tenho dor», «vocês tratam hérnia?»), e lista
+ * de negações em português não fecha. Regra da casa: reconhecedor de fala pego 2 vezes se apaga, não se remenda.
  */
 import { pacienteAceitouHorario } from '../agent/explicar-consulta.js';
 import { horariosOferecidos } from '../agent/horario-oferecido.js';
-import { perguntaPrecoDaConsulta } from '../agent/preco-insistido.js';
-import { temQueixaClinica } from '../agent/rajada.js';
 import type { Fala } from '../agent/repeticao.js';
 import { sinaisDosPassos } from './qualificacao-por-sinal.js';
 import { VALOR_POR_UNIDADE } from './unidade-no-cartao.js';
@@ -83,29 +80,19 @@ export function avaliarQuente(slug: string, turnos: TurnoDaRegua[]): VereditoDaR
   const fora = foraDaRegiao(slug, passos);
   if (fora) return { quente: false, porque: `fora da região: ${fora}` };
 
-  const primeira = turnos.findIndex((t) => t.resposta);
-  const doAnuncio = limpo(turnos[0]?.falas[0] ?? '');
   const historico: Fala[] = [];
-  let contouADor = false;
   // só há o que aceitar se a última resposta trouxe horário de verdade (botão «Sim | Não» não é oferta)
   let temOferta = false;
-  for (let i = 0; i < turnos.length; i++) {
-    const t = turnos[i]!;
+  for (const t of turnos) {
     for (const texto of t.falas) historico.push({ papel: 'paciente', texto });
-    // só depois da 1ª resposta da clínica, e nunca o texto do anúncio repetido
-    const dele = primeira >= 0 && i > primeira ? t.falas.filter((f) => limpo(f) !== doAnuncio) : [];
-    if (dele.length) {
-      // só o aceite ESTRITO: dia, turno ou hora soltos («amanhã te respondo», «faz 2 horas que dói») não escolhem nada
-      if (temOferta && !SO_AGRADECE.test(limpo(dele.join(' '))) && pacienteAceitouHorario(historico, t.quando)) {
-        return { quente: true, porque: 'escolheu entre os horários oferecidos' };
-      }
-      contouADor ||= dele.some((f) => f.split('\n').some(temQueixaClinica));
-      if (contouADor && dele.some(perguntaPrecoDaConsulta)) return { quente: true, porque: 'perguntou o valor depois de contar a dor' };
+    // só o aceite ESTRITO: dia, turno ou hora soltos («amanhã te respondo», «faz 2 horas que dói») não escolhem nada
+    if (temOferta && t.falas.length && !SO_AGRADECE.test(limpo(t.falas.join(' '))) && pacienteAceitouHorario(historico, t.quando)) {
+      return { quente: true, porque: 'escolheu entre os horários oferecidos' };
     }
     if (t.resposta) {
       historico.push({ papel: 'ia', texto: t.resposta });
       temOferta = horariosOferecidos(t.resposta, t.quando).length > 0;
     }
   }
-  return { quente: false, porque: 'sem horário aceito nem pergunta de valor depois da dor' };
+  return { quente: false, porque: 'não marcou nem aceitou horário' };
 }
