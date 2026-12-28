@@ -240,6 +240,7 @@ UPDATE kc SET conv_id = ins.id, conversa_nova = true FROM ins WHERE ins.chave = 
 -- conversa que já existia (re-rodada) só avança a última atividade se ninguém a reabriu
 UPDATE conversations c SET last_activity_at = kc.ultima FROM kc
   WHERE c.id = kc.conv_id AND NOT kc.conversa_nova AND c.status = 1 AND c.last_activity_at < kc.ultima;
+-- content_attributes vai como TEXTO JSON (o Chatwoot lê com coder JSON; objeto = erro 500 na listagem da caixa, visto no teste de 28/12)
 -- etiqueta `historico` (rótulo da conta + tagging), sem callback
 INSERT INTO labels (title, description, color, show_on_sidebar, account_id, created_at, updated_at)
   SELECT 'historico', 'Conversa antiga importada (arquivo). Não tire esta etiqueta.', '#9e9e9e', false, {conta}, now(), now()
@@ -250,7 +251,7 @@ INSERT INTO taggings (tag_id, taggable_type, taggable_id, context, created_at)
 INSERT INTO messages (content, account_id, inbox_id, conversation_id, message_type, created_at, updated_at, private, status, source_id,
                       content_type, content_attributes, sender_type, sender_id, additional_attributes)
   SELECT kh.conteudo, {conta}, {caixa}, kc.conv_id, CASE WHEN kh.entrada THEN 0 ELSE 1 END, kh.em, kh.em, false, 0, kh.wamid,
-         0, json_build_object('importado', '{marca}'), CASE WHEN kh.entrada THEN 'Contact' END, CASE WHEN kh.entrada THEN kc.contact_id END,
+         0, to_json(json_build_object('importado', '{marca}')::text), CASE WHEN kh.entrada THEN 'Contact' END, CASE WHEN kh.entrada THEN kc.contact_id END,
          jsonb_build_object('importado', '{marca}', 'kapso_origem', kh.origem)
   FROM kh JOIN kc USING (chave) ORDER BY kh.em, kh.wamid;
 SELECT 'RESUMO ' || json_build_object('conversas_com_msg_nova', count(*), 'conversas_novas', count(*) FILTER (WHERE conversa_nova),
