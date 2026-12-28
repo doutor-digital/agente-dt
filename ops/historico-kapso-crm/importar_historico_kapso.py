@@ -316,13 +316,16 @@ WITH ins AS (
                              additional_attributes, custom_attributes, agent_last_seen_at, assignee_last_seen_at, contact_last_seen_at,
                              cached_label_list, status_changed_at)
   SELECT {conta}, {caixa}, 1, kc.contact_id, kc.ci_id, kc.primeira, now(), kc.ultima,
-         jsonb_build_object('importado', '{marca}', 'kapso_hist_chave', kc.chave, 'meta_conversation_id', 'kapso:' || kc.chave),
+         jsonb_build_object('importado', '{marca}', 'kapso_hist_chave', kc.chave, 'meta_conversation_id', 'kapso:' || kc.chave,
+                            -- até quando vai o histórico: quem lê a caixa distingue a conversa intocada da que ganhou atividade
+                            'kapso_hist_ate', floor(extract(epoch FROM kc.ultima))::bigint),
          '{{}}'::jsonb, now(), now(), kc.ultima, 'historico', now()
   FROM kc WHERE kc.conv_id IS NULL
   RETURNING id, additional_attributes->>'kapso_hist_chave' AS chave)
 UPDATE kc SET conv_id = ins.id, conversa_nova = true FROM ins WHERE ins.chave = kc.chave;
 -- conversa que já existia (re-rodada) só avança a última atividade se ninguém a reabriu
-UPDATE conversations c SET last_activity_at = kc.ultima FROM kc
+UPDATE conversations c SET last_activity_at = kc.ultima,
+    additional_attributes = c.additional_attributes || jsonb_build_object('kapso_hist_ate', floor(extract(epoch FROM kc.ultima))::bigint) FROM kc
   WHERE c.id = kc.conv_id AND NOT kc.conversa_nova AND c.status = 1 AND c.last_activity_at < kc.ultima;
 -- content_attributes vai como TEXTO JSON (o Chatwoot lê com coder JSON; objeto = erro 500 na listagem da caixa, visto no teste de 28/12)
 -- etiqueta `historico` (rótulo da conta + tagging), sem callback
