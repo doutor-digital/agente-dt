@@ -14,7 +14,7 @@
  */
 import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { ehDeSemente } from './modo-demonstracao.js';
-import { ehHistoricoArquivadoDaKapso } from './chatwoot-regua.js';
+import { ehHistoricoArquivadoDaKapso, historicoDaKapsoIntocado } from './chatwoot-regua.js';
 
 /** Nenhuma leitura guardada vive mais que isto (memória: uma caixa grande são alguns MB de JSON). */
 export const VIDA_MAXIMA_MS = 8 * 60_000;
@@ -129,9 +129,9 @@ async function paginasDaCaixaCruas(ctx: ContextoChatwoot, caixa: number, o: Opco
     let historico = false;
     for (let p = 1; p <= teto; p++) {
       const pagina = await ler(p);
-      // A lista vem da atividade mais nova para a mais velha e o histórico é anterior à virada, ou seja, mais velho que toda conversa da caixa: uma página só dele
+      // A lista vem da atividade mais nova para a mais velha e o histórico INTOCADO é anterior à virada, ou seja, mais velho que toda conversa da caixa: uma página só dele
       // quer dizer que dali para trás é tudo histórico. Sem parar aqui, milhares de conversas arquivadas estouram o teto e multiplicam o custo de cada varredura.
-      if (pagina.length === 0 || pagina.every((c) => ehHistoricoArquivadoDaKapso(c))) {
+      if (pagina.length === 0 || pagina.every((c) => historicoDaKapsoIntocado(c))) {
         historico ||= pagina.length > 0;
         fim = true;
         break;

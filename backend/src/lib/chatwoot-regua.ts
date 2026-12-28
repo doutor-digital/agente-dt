@@ -155,6 +155,15 @@ export function vemDoHistoricoDaKapso(raw: any): boolean {
 export function ehHistoricoArquivadoDaKapso(raw: any, agora: Date = new Date()): boolean {
   return vemDoHistoricoDaKapso(raw) && ehArquivo(raw, agora);
 }
+/**
+ * Histórico da Kapso em que ninguém mexeu desde a importação: sem atividade depois da última mensagem copiada (`kapso_hist_ate`, epoch em segundos, gravado pelo importador).
+ * Só este prova que «dali para trás é tudo histórico»: etiquetar, atribuir ou resolver em massa gera atividade e sobe a conversa para o topo da lista.
+ */
+export function historicoDaKapsoIntocado(raw: any, agora: Date = new Date()): boolean {
+  const ate = Number(raw?.additional_attributes?.kapso_hist_ate);
+  const atividade = Number(raw?.last_activity_at);
+  return ehHistoricoArquivadoDaKapso(raw, agora) && ate > 0 && atividade > 0 && atividade <= ate;
+}
 /** Arquivo que mesmo assim vale no funil: tem etapa (a do Kommo, gravada na unificação). */
 export function arquivoComEtapa(raw: any, agora: Date = new Date()): boolean {
   const etapa = raw?.custom_attributes?.etapa;

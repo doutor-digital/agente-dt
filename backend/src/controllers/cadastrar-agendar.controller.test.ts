@@ -441,3 +441,16 @@ test('telefone curto na conversa: dados e agendar recusam (409) sem tocar na fra
   assert.deepEqual(fr.feito, []);
   assert.deepEqual(escritas(), []);
 });
+
+test('a conversa copiada da Kapso na virada não mostra o 📅 nem cadastra/agenda por ela', async () => {
+  ligar();
+  conversaDoChatwoot = conversa({ status: 'resolved', labels: ['historico'], additional_attributes: { meta_conversation_id: 'kapso:550090000000' } });
+  const estado = resp();
+  await agendarEstadoHandler(pedido(), asRes(estado));
+  assert.equal(estado.corpo.ligado, false);
+  const dados = resp();
+  await agendarDadosHandler(pedido(), asRes(dados));
+  assert.equal(dados.codigo, 422, JSON.stringify(dados.corpo));
+  assert.equal(dados.corpo.codigo, 'historico');
+  assert.deepEqual(escritas(), []);
+});

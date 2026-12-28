@@ -294,7 +294,7 @@ export async function lerAlvo(r: Resolvida, conversaId: number): Promise<Alvo | 
   if (CAIXAS_REGUA[caixa] !== r.unit.slug) return { status: 403, erro: 'esta conversa não é de uma caixa desta unidade' };
   if (CAIXAS_HISTORICO.has(caixa)) return { status: 422, erro: 'esta conversa é do histórico antigo do celular: não dá para agendar por ela' };
   // o histórico copiado na virada abre pela tela («conversas anteriores»): nada se agenda, pausa ou registra por ele
-  if (ehHistoricoArquivadoDaKapso(raw)) return { status: 422, erro: 'esta conversa é o histórico antigo do WhatsApp: use a conversa atual do paciente' };
+  if (ehHistoricoArquivadoDaKapso(raw)) return { status: 422, erro: 'esta conversa é o histórico antigo do WhatsApp: use a conversa atual do paciente (se não houver, abra uma conversa nova com ele)' };
   const conv = conversaDoPublico(raw);
   if (!conv) return { status: 422, erro: 'esta conversa é de um grupo ou não tem contato: não dá para agendar' };
   return { conversaId, caixa, contatoId: conv.contatoId, nome: (conversaDoChatwoot(raw)?.nome || 'Contato').slice(0, 120), raw };

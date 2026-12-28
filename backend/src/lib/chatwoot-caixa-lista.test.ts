@@ -6,7 +6,7 @@ import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
 
 const ctx = () => criarContextoChatwoot({ url: 'https://chat.exemplo', conta: 9, token: 't' }, { fetch: (async () => new Response('{}')) as unknown as typeof fetch });
 const viva = (id: number) => ({ id, status: 'open', labels: [], additional_attributes: {}, last_activity_at: 2_000_000_000 - id });
-const historico = (id: number, o: Record<string, unknown> = {}) => ({ id, status: 'resolved', labels: ['historico'], additional_attributes: { meta_conversation_id: `kapso:5594${id}` }, last_activity_at: 1_000_000 - id, ...o });
+const historico = (id: number, o: Record<string, unknown> = {}) => ({ id, status: 'resolved', labels: ['historico'], additional_attributes: { meta_conversation_id: `kapso:5594${id}`, kapso_hist_ate: 1_000_000 - id }, last_activity_at: 1_000_000 - id, ...o });
 
 /** Uma caixa em páginas de 25, na ordem em que o Chatwoot devolve. */
 function caixa(conversas: unknown[]) {
@@ -49,4 +49,10 @@ test('lista da caixa: caixa só com histórico volta vazia, mas diz que há hist
   assert.deepEqual([soHistorico.paginas.length, soHistorico.historicoFora], [0, true]);
   const vazia = await ler(caixa([]).lerPagina);
   assert.ok(!vazia.historicoFora);
+});
+
+test('lista da caixa: histórico que ganhou atividade depois (etiqueta ou atribuição em massa) não encerra a leitura e não esconde as vivas', async () => {
+  const mexidas = lote(30, 1, (id) => historico(id, { last_activity_at: 3_000_000_000 - id }));
+  const { lerPagina } = caixa([...mexidas, viva(500), ...lote(60, 600, (id) => historico(id))]);
+  assert.deepEqual(ids((await ler(lerPagina)).paginas), [500]);
 });

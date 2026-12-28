@@ -13,7 +13,7 @@
  *
  * O que NÃO muda: as mesmas páginas, na mesma ordem, com a mesma regra de parada (a de hoje), uma por vez.
  */
-import { arquivoComEtapa, ehArquivo, importadaDaKommo } from './chatwoot-regua.js';
+import { arquivoComEtapa, ehArquivo, historicoDaKapsoIntocado, importadaDaKommo, vemDoHistoricoDaKapso } from './chatwoot-regua.js';
 
 /**
  * Conversas de ARQUIVO (histórico unificado no canal oficial, ninguém mexeu depois — `ehArquivo`): 'fora' = some da tela
@@ -59,7 +59,7 @@ export async function lerPaginasCruas(buscar: Buscar, caixas: number[], maxPagin
       for (const pg of lidas) {
         const crua: any[] = Array.isArray(pg?.data?.payload) ? pg.data.payload : [];
         if (crua.length < 25) acabou = true;
-        if (crua.length > 0 && crua.every((c) => ehArquivo(c) && !importadaDaKommo(c))) acabou = true;
+        if (crua.length > 0 && crua.every((c) => ehArquivo(c) && !importadaDaKommo(c) && (!vemDoHistoricoDaKapso(c) || historicoDaKapsoIntocado(c)))) acabou = true;
         paginas.push(pg);
       }
       if (acabou) break;
