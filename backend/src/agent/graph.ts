@@ -963,7 +963,8 @@ export async function buildAgentGraph(
       payload: { model: modelName, msgCount: state.messages.length, unit: unit.slug },
     });
 
-    const nonSystemMessages = state.messages.filter((m) => m.getType() !== 'system');
+    // sem o texto que o modelo escreveu junto de uma ferramenta: o paciente não o recebeu, e nem o modelo nem as contas de repetição podem contá-lo como dito
+    const nonSystemMessages = semFalaNaoEnviada(state.messages.filter((m) => m.getType() !== 'system'));
     mensagensDoTurnoParaNome = nonSystemMessages;
     // O que o PACIENTE disse neste turno (sem as linhas da equipe do <conversa_oficial>): de onde saem a rede de
     // segurança do sinal de alerta e a exceção do pronto-socorro.
@@ -1255,7 +1256,7 @@ export async function buildAgentGraph(
     const sistemaDoTurno = instrucoesComOValor ? comInstrucaoNoFim(systemMessage, instrucoesComOValor) : systemMessage;
     coletor?.tamanhoFinalDoSistema(caracteresDoSistema(sistemaDoTurno.content));
     // A instrução NÃO é apagada aqui: se a correção pede uma ferramenta (agendar_consulta), a volta seguinte do agente também a lê. Quem apaga é o `validar`.
-    const finalMessages: BaseMessage[] = [sistemaDoTurno, ...semFalaNaoEnviada(unit.spineBookingRequiresPayment ? janela.map(semAReferenciaDoComprovante) : janela)];
+    const finalMessages: BaseMessage[] = [sistemaDoTurno, ...(unit.spineBookingRequiresPayment ? janela.map(semAReferenciaDoComprovante) : janela)];
 
     // Conferido ANTES de gastar de novo, e FORA do try: se caísse no catch, o
     // plano B chamaria o modelo assim mesmo e o teto não seguraria nada.
@@ -2796,7 +2797,7 @@ export async function buildAgentGraph(
         estadoEtapaDoLead(unit, leadId || undefined).catch(() => null),
         unit.spineEnabled && leadId ? consultaDoLead(unit, leadId).catch(() => null) : Promise.resolve(null),
       ]);
-      const mensagens: MensagemSimples[] = state.messages
+      const mensagens: MensagemSimples[] = semFalaNaoEnviada(state.messages)
         .filter((m) => m.getType() !== 'system')
         .map((m) =>
           m.getType() === 'human'

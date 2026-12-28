@@ -7,6 +7,7 @@ import { buildTools } from '../../agent/tools.js';
 import { INSTRUCAO_RESPONDER, criarFerramentaResponder, extrairResponder } from '../../agent/responder-tool.js';
 import { listEnabledLeadFieldRules } from '../../services/lead-field-rules.service.js';
 import { createChatModel } from '../../services/openai.service.js';
+import { semFalaNaoEnviada } from '../../agent/fala-nao-enviada.js';
 import { kommoDeMentira, recorderSilencioso, textoDaResposta } from '../runner.js';
 import { tokensDaResposta, type Medidor } from './custo.js';
 import { criarClassificador, type Classificar } from '../classificador-marcacao.js';
@@ -74,7 +75,7 @@ export async function dependenciasReais(
           (comEtapa && contexto ? `\n\n${blocoDaEtapaNaSimulacao(contexto.turnos, contexto.dias, contexto.chamadasDoTurno, roteiroDeConversaDaUnidade(unit) !== '', perfilDeEmojiDaUnidade(unit), unit.slug, jeitoDaConversa(unit))}` : ''),
       ),
     sofia: async (mensagens) => {
-      const r = await sofiaComTools.invoke(mensagens);
+      const r = await sofiaComTools.invoke(semFalaNaoEnviada(mensagens));
       const t = tokensDaResposta(r, tamanho(mensagens), textoDaResposta(r.content).length + JSON.stringify(r.tool_calls ?? []).length);
       cfg.medidor.somar(cfg.modeloDaSofia, t.entrada, t.saida);
       if (estruturada) {

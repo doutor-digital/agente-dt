@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { AIMessage, HumanMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 
 import { semFalaNaoEnviada } from './fala-nao-enviada.js';
+import { rodarLacoDoModelo } from './laco-do-modelo.js';
 
 const chamada = { name: 'aplicar_tag', id: 't1', args: { tag: 'x' } };
 
@@ -43,4 +44,31 @@ test('raciocínio depois do texto: a mensagem passa como está', () => {
     tool_calls: [chamada],
   });
   assert.equal(semFalaNaoEnviada([m])[0], m);
+});
+
+test('a pergunta escrita junto da ferramenta e repetida na resposta final conta UMA vez (senão a IA passava para a equipe cedo demais)', () => {
+  const historico: BaseMessage[] = [
+    new HumanMessage('dor nas costas'),
+    new AIMessage({ content: 'Há quanto tempo dói?', tool_calls: [chamada] }),
+    new ToolMessage({ content: 'OK', tool_call_id: 't1' }),
+    new AIMessage('Há quanto tempo dói?'),
+  ];
+  const falasDaIa = semFalaNaoEnviada(historico).filter((m) => m.getType() === 'ai' && String(m.content).includes('Há quanto tempo'));
+  assert.equal(falasDaIa.length, 1);
+});
+
+test('laço do CRM: a volta depois da ferramenta não relê o texto que o paciente não recebeu', async () => {
+  const vistas: string[] = [];
+  let n = 0;
+  const r = await rodarLacoDoModelo({
+    historico: [new HumanMessage('oi, me chamo luiz')],
+    tools: [],
+    maxVoltas: 3,
+    invocar: async (h) => {
+      vistas.push(JSON.stringify(h.map((m) => m.content)));
+      return n++ === 0 ? new AIMessage({ content: 'Oi, Luiz!', tool_calls: [chamada] }) : new AIMessage('Oi, Luiz! Há quanto tempo dói?');
+    },
+  });
+  assert.doesNotMatch(vistas[1]!, /Oi, Luiz/);
+  assert.equal(r.resposta, 'Oi, Luiz! Há quanto tempo dói?');
 });
