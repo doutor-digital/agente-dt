@@ -600,12 +600,9 @@ test('contato que volta: o anúncio foi há dias, mas o paciente escreveu há 40
   assert.deepEqual(p.mudancas, []);
 });
 
-test('paciente que nunca respondeu a um modelo: nada antes do prazo; Frio + PERDIDO «Não interagiu» depois', () => {
-  assert.deepEqual(organizar([{ ...MODELO_DA_CLINICA, em: hora(20) }], {}).mudancas, []);
-  const p = organizar([MODELO_DA_CLINICA], {});
-  assert.equal(etapa(p)?.motivoDePerda, 'Não interagiu');
-  assert.equal(campo(p, 'qualificacao')?.depois, 'Frio');
-  assert.deepEqual(organizar([], {}).mudancas, [], 'sem mensagem nenhuma não há o que decidir');
+test('paciente que nunca escreveu (só a clínica falou): mesmo depois do prazo, nada de Frio, PERDIDO nem NO_FOLLOW_UP', () => {
+  for (const em of [hora(20), hora(48), hora(24 * 30)]) assert.deepEqual(organizar([{ ...MODELO_DA_CLINICA, em }], {}).mudancas, []);
+  assert.deepEqual(organizar([], {}).mudancas, []);
 });
 
 test('controle: veio do anúncio há 40 min: sem mudança', () => {

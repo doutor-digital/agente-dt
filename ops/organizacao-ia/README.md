@@ -98,3 +98,8 @@ Não são «regra» e ficam em variável de ambiente (ajuste sem mexer em regra)
 - «marcou» vale por 72 h e cai se a conversa falar em desmarcar/remarcar depois. Unidade sem o CRM da franquia: não move para CONFERIR.
 - Relatório no grupo da secretária: chave `organizacao-ia-relatorio` (nasce desligada), grupo em `grupo_relatorio` (Salto preenchido; Tatuí vazio), envio por `ORGANIZACAO_IA_RELATORIO_EVOLUTION_URL` (+ `_HEADER`/`_VALUE`, com queda para `EVOLUTION_ALERT_*`).
 - Campo ⌂ Cidade de Tatuí: `node ops/organizacao-ia/campo-cidade-tatui.mjs` (mede) e `... criar` (cria). O código acha o campo pelo nome. Depois de criado, os outros robôs que gravam ⌂ Cidade por nome também passam a gravá-lo em Tatuí.
+- Quem nunca escreveu nada (só a clínica falou: disparo, resgate, retomada) não é tocado. O prazo do «Não interagiu» conta da última fala do paciente.
+
+## Ponto de atenção: ◷ Data da Consulta
+
+Em Salto o campo é `date_time`; em Tatuí é `date` (conferido em 28/12). Com `date`, vale a meia-noite: no próprio dia da consulta a trava compartilhada (`comConsultaFutura`) já não a conta como futura. Nada foi mudado; conferir antes de ligar em Tatuí.

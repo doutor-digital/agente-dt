@@ -25,7 +25,7 @@ export interface ConfigDaUnidade {
   cidades: string[];
   /** dores EXTRAS que também contam como «a dor que a clínica trata» (além de coluna/hérnia/ciático). Vazia = só coluna. */
   doresExtras: string[];
-  /** horas desde a última mensagem do paciente (ou a 1ª da clínica, se nunca escreveu), sem o paciente dizer nada além do anúncio, para PERDIDO «Não interagiu» */
+  /** horas desde a última mensagem do paciente, sem o paciente dizer nada além do anúncio, para PERDIDO «Não interagiu» */
   horasNaoInteragiu: number;
   /** dias sem mensagem, de quem conversou e parou, para PERDIDO «Não deu continuidade ao atendimento» */
   diasNaoDeuContinuidade: number;
@@ -91,7 +91,7 @@ export const CHAVES_DOS_PARAMETROS: ReadonlyArray<{ chave: string; oQueE: string
   { chave: 'parametros_confirmados', oQueE: 'true só depois que a Dra. Luana respondeu. Enquanto for false a automação NÃO roda (nem em seco).' },
   { chave: 'cidades', oQueE: 'cidades da região atendida (para o Quente). Lista vazia = ninguém é Quente.' },
   { chave: 'dores_extras', oQueE: 'dores além de coluna/hérnia/ciático que contam (ex.: joelho, ombro, quadril, fibromialgia). Vazia = só coluna.' },
-  { chave: 'horas_nao_interagiu', oQueE: 'horas desde a última mensagem do paciente (ou a 1ª da clínica, se ele nunca escreveu), sem ele dizer nada além do anúncio, para PERDIDO «Não interagiu».' },
+  { chave: 'horas_nao_interagiu', oQueE: 'horas desde a última mensagem do paciente, sem ele dizer nada além do anúncio, para PERDIDO «Não interagiu».' },
   { chave: 'dias_nao_deu_continuidade', oQueE: 'dias parado, de quem conversou, para PERDIDO «Não deu continuidade».' },
   { chave: 'horas_encerrado', oQueE: 'horas de silêncio antes de fechar por «sem dinheiro» ou «só plano de saúde».' },
   { chave: 'dias_retomar_padrao', oQueE: 'dias até «Retomar em» quando o paciente não deu data.' },
