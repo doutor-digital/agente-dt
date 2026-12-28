@@ -78,7 +78,7 @@ def get(caminho):
         return x.code, None
     except Exception as x:
         return type(x).__name__, None
-ruins, pagina, total = [], 1, 0
+ruins, pagina, listadas = [], 1, set()
 while pagina <= 400:
     st, d = get(f"conversations?inbox_id={e['CAIXA']}&status=all&assignee_type=all&page={pagina}")
     if st != 200:
@@ -87,7 +87,7 @@ while pagina <= 400:
     else:
         lista = (d.get('data') or d).get('payload') or []
         if not lista: break
-        total += len(lista)
+        listadas |= {str(c.get('id')) for c in lista}
     pagina += 1
     time.sleep(0.2)
 convs = [l.split(' ') for l in open(e['TMP'] + '/convs').read().splitlines()]
@@ -95,8 +95,9 @@ for c in convs[:3] + convs[-3:]:
     for caminho in (f'conversations/{c[1]}', f'conversations/{c[1]}/messages'):
         st, d = get(caminho)
         if st != 200: ruins.append(f'{caminho}: {st}')
-if total < len(convs): ruins.append(f'a listagem trouxe {total} conversas, há {len(convs)} importadas')
-print(('FALHOU        ' + '; '.join(ruins)) if ruins else f'OK            {pagina - 1} páginas e {total} conversas em 200; 6 conversas importadas abrem')
+faltam = len({c[1] for c in convs} - listadas)
+if faltam: ruins.append(f'{faltam} conversa(s) importada(s) não aparecem na listagem da caixa')
+print(('FALHOU        ' + '; '.join(ruins)) if ruins else f'OK            {pagina - 1} páginas e {len(listadas)} conversas em 200; 6 conversas importadas abrem')
 sys.exit(1 if ruins else 0)
 PY
 else

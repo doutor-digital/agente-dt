@@ -191,7 +191,7 @@ def ler(a, corte_ts):
             if not chave:
                 pulos['sem_contato'] += 1
                 continue
-            if a.so_telefone and tel not in variantes(a.so_telefone):
+            if a.so_telefone is not None and tel not in variantes(a.so_telefone):
                 continue
             t = texto(m)
             tipos[m.get('type') or '?'] += 1
@@ -392,7 +392,7 @@ def buraco_apos_o_corte(a, corte_ts):
 def gravar(a):
     por, pulos, _, _ = ler(a, corte_de(a.corte))
     chaves = sorted(por, key=lambda c: -len(por[c]))
-    if a.limite:
+    if a.limite is not None:
         chaves = chaves[:a.limite]
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator='\n')
@@ -436,7 +436,10 @@ DELETE FROM contact_inboxes ci WHERE ci.id IN (SELECT contact_inbox_id FROM alvo
   AND NOT EXISTS (SELECT 1 FROM conversations WHERE contact_inbox_id = ci.id);
 DELETE FROM contacts ct WHERE ct.account_id = {c} AND ct.additional_attributes->>'importado' = '{m}'
   AND NOT EXISTS (SELECT 1 FROM conversations WHERE contact_id = ct.id) AND NOT EXISTS (SELECT 1 FROM contact_inboxes WHERE contact_id = ct.id)
-  AND NOT EXISTS (SELECT 1 FROM notes WHERE contact_id = ct.id);
+  AND NOT EXISTS (SELECT 1 FROM notes WHERE contact_id = ct.id)
+  -- a equipe preencheu o cadastro: o contato fica
+  AND coalesce(ct.custom_attributes, '{{}}'::jsonb) = '{{}}'::jsonb AND coalesce(ct.email, '') = '' AND coalesce(ct.identifier, '') = ''
+  AND NOT EXISTS (SELECT 1 FROM taggings WHERE taggable_type = 'Contact' AND taggable_id = ct.id);
 -- conferir as contagens antes: troque COMMIT por ROLLBACK na 1ª vez
 COMMIT;""")
 
@@ -450,6 +453,11 @@ def main():
     p.add_argument('--chave-arquivo', help='padrão: <pasta>/.k'); p.add_argument('--so-telefone'); p.add_argument('--limite', type=int)
     p.add_argument('--seco', action='store_true')
     a = p.parse_args()
+    # variável vazia no terminal não pode virar «importa tudo»
+    if a.so_telefone is not None and len(variantes(a.so_telefone)[0]) < 8:
+        sys.exit('--so-telefone veio vazio ou incompleto')
+    if a.limite is not None and a.limite < 1:
+        sys.exit('--limite tem de ser 1 ou mais')
     if a.unidade:
         u = UNIDADES[a.unidade]
         for campo in ('pnid', 'conta', 'caixa', 'pasta'):

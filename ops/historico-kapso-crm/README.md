@@ -25,6 +25,8 @@ cabe nos 60 s do `docker service logs` (sai «SEM CONTROLE»).
 
 ## Antes do `gravar`
 
+Cada caixa recebe **um** histórico: caixa que já tem o da Kommo é recusada aqui, e a da Kapso é recusada pelo importador da Kommo.
+
 1. **PR #918 publicado** (a Sofia e as varreduras do agente ignoram o histórico copiado).
 2. **A caixa existe** e é a do número (o script confere a conta e o `phone_number_id` e recusa caixa errada).
 3. **O sync da coexistência terminou**: `baixar` duas vezes, com intervalo, e a contagem não muda. Se mensagens antigas chegarem
