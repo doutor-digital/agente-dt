@@ -14,6 +14,7 @@
  */
 import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { ehDeSemente } from './modo-demonstracao.js';
+import { ehHistoricoArquivadoDaKapso, historicoDaKapsoIntocado } from './chatwoot-regua.js';
 
 /** Nenhuma leitura guardada vive mais que isto (memória: uma caixa grande são alguns MB de JSON). */
 export const VIDA_MAXIMA_MS = 8 * 60_000;
@@ -21,11 +22,13 @@ export const VIDA_MAXIMA_MS = 8 * 60_000;
 interface Leitura {
   /** só as páginas NÃO vazias, na ordem */
   paginas: unknown[][];
-  /** chegou a uma página vazia (a caixa acabou antes do teto) */
+  /** chegou ao fim: página vazia (a caixa acabou antes do teto) ou página só de histórico da Kapso (dali para trás é arquivo) */
   fim: boolean;
   /** quantas páginas ela estava autorizada a ler */
   teto: number;
   iniciouEm: number;
+  /** parou numa página só de histórico */
+  historico: boolean;
 }
 
 interface Entrada {
@@ -42,6 +45,8 @@ export interface PaginasLidas {
   /** veio da leitura de outro (ou já guardada), não de uma nova */
   reaproveitada: boolean;
   idadeMs: number;
+  /** a caixa tem histórico copiado da Kapso que ficou de fora: lista vazia com isto NÃO é leitura que falhou */
+  historicoFora?: boolean;
 }
 
 /** Uma loja por `fetch`: o servidor tem um só (as três varreduras usam o mesmo); o teste, com o `fetch` de mentira dele, fica isolado. */
@@ -86,8 +91,10 @@ function servir(l: Leitura, maxPaginas: number): { paginas: unknown[][]; truncad
  */
 export async function paginasDaCaixa(ctx: ContextoChatwoot, caixa: number, o: OpcoesDaLista): Promise<PaginasLidas> {
   const r = await paginasDaCaixaCruas(ctx, caixa, o);
-  if (!r.paginas.some((p) => p.some(ehDeSemente))) return r;
-  return { ...r, paginas: r.paginas.map((p) => p.filter((c) => !ehDeSemente(c))).filter((p) => p.length > 0) };
+  const fora = (c: unknown): boolean => ehDeSemente(c) || ehHistoricoArquivadoDaKapso(c);
+  if (!r.historicoFora && !r.paginas.some((p) => p.some(fora))) return r;
+  const historicoFora = r.historicoFora || r.paginas.some((p) => p.some((c) => ehHistoricoArquivadoDaKapso(c)));
+  return { ...r, historicoFora, paginas: r.paginas.map((p) => p.filter((c) => !fora(c))).filter((p) => p.length > 0) };
 }
 
 async function paginasDaCaixaCruas(ctx: ContextoChatwoot, caixa: number, o: OpcoesDaLista): Promise<PaginasLidas> {
@@ -102,13 +109,13 @@ async function paginasDaCaixaCruas(ctx: ContextoChatwoot, caixa: number, o: Opco
   const pronta = entrada?.pronta;
   if (pronta && t - pronta.iniciouEm <= o.validadeMs) {
     const s = servir(pronta, o.maxPaginas);
-    if (s) return { ...s, reaproveitada: true, idadeMs: t - pronta.iniciouEm };
+    if (s) return { ...s, historicoFora: pronta.historico, reaproveitada: true, idadeMs: t - pronta.iniciouEm };
   }
   if (entrada?.andando && t - (entrada.andandoDesde ?? t) <= o.validadeMs && (entrada.andandoTeto ?? 0) >= o.maxPaginas) {
     const inicio = entrada.andandoDesde ?? t;
     const l = await entrada.andando; // falha da leitura de outro é falha dele também (como se tivesse lido): quem chamou já trata
     const s = servir(l, o.maxPaginas);
-    if (s) return { ...s, reaproveitada: true, idadeMs: Math.max(0, agora() - inicio) };
+    if (s) return { ...s, historicoFora: l.historico, reaproveitada: true, idadeMs: Math.max(0, agora() - inicio) };
   }
 
   const ler = o.lerPagina ?? doChatwoot(ctx, caixa, o.origem);
@@ -119,15 +126,19 @@ async function paginasDaCaixaCruas(ctx: ContextoChatwoot, caixa: number, o: Opco
   const andando = (async (): Promise<Leitura> => {
     const paginas: unknown[][] = [];
     let fim = false;
+    let historico = false;
     for (let p = 1; p <= teto; p++) {
       const pagina = await ler(p);
-      if (pagina.length === 0) {
+      // A lista vem da atividade mais nova para a mais velha e o histórico INTOCADO é anterior à virada, ou seja, mais velho que toda conversa da caixa: uma página só dele
+      // quer dizer que dali para trás é tudo histórico. Sem parar aqui, milhares de conversas arquivadas estouram o teto e multiplicam o custo de cada varredura.
+      if (pagina.length === 0 || pagina.every((c) => historicoDaKapsoIntocado(c))) {
+        historico ||= pagina.length > 0;
         fim = true;
         break;
       }
       paginas.push(pagina);
     }
-    return { paginas, fim, teto, iniciouEm };
+    return { paginas, fim, teto, iniciouEm, historico };
   })();
   e.andando = andando;
   e.andandoDesde = iniciouEm;
@@ -137,7 +148,7 @@ async function paginasDaCaixaCruas(ctx: ContextoChatwoot, caixa: number, o: Opco
     // a leitura que acabou de chegar só vira «a guardada» se for mais nova que a que já está lá (duas leituras sobrepostas)
     if (!e.pronta || l.iniciouEm >= e.pronta.iniciouEm) e.pronta = l;
     const s = servir(l, o.maxPaginas)!; // leu até o próprio teto: sempre serve
-    return { ...s, reaproveitada: false, idadeMs: 0 };
+    return { ...s, historicoFora: l.historico, reaproveitada: false, idadeMs: 0 };
   } finally {
     if (e.andando === andando) {
       delete e.andando;

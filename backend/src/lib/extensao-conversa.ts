@@ -10,6 +10,7 @@
  *
  * Puro em relação ao mundo: o Chatwoot entra por uma porta (`PortaDoCrm`), como em `chatwoot-lida.ts`.
  */
+import { ehHistoricoArquivadoDaKapso } from './chatwoot-regua.js';
 import { chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { mesmoTelefone } from './chatwoot-lida.js';
 import { ETIQUETA_PAUSA, estadoDaPausa } from './chatwoot-pausa.js';
@@ -96,7 +97,7 @@ export async function acharPorTelefone(porta: PortaDoCrm, caixas: Caixas, telefo
   const achadas: Array<{ conversa: ConversaCw; contato: ContatoCw }> = [];
   for (const contato of contatos) {
     for (const conversa of await porta.conversasDoContato(Number(contato.id))) {
-      if (caixas.vale.has(Number(conversa.inbox_id))) achadas.push({ conversa, contato });
+      if (caixas.vale.has(Number(conversa.inbox_id)) && !ehHistoricoArquivadoDaKapso(conversa)) achadas.push({ conversa, contato });
     }
   }
   if (!achadas.length) return { tipo: 'nada' };
@@ -111,7 +112,7 @@ export async function acharPorNome(porta: PortaDoCrm, caixas: Caixas, nome: stri
   for (const c of contatos) {
     const nomeDoContato = String(c.name ?? '').trim();
     if (!nomeDoContato) continue;
-    const conversas = (await porta.conversasDoContato(Number(c.id))).filter((x) => caixas.vale.has(Number(x.inbox_id))).sort(maisRecente);
+    const conversas = (await porta.conversasDoContato(Number(c.id))).filter((x) => caixas.vale.has(Number(x.inbox_id)) && !ehHistoricoArquivadoDaKapso(x)).sort(maisRecente);
     if (conversas[0]) candidatos.push({ conversa: Number(conversas[0].id), nome: nomeDoContato.slice(0, 80), telefoneFinal: ultimos4(c.phone_number), atividade: Number(conversas[0].last_activity_at) || 0 });
   }
   if (!candidatos.length) return { tipo: 'nada' };
@@ -121,12 +122,12 @@ export async function acharPorNome(porta: PortaDoCrm, caixas: Caixas, nome: stri
 
 /**
  * A conversa PEDIDA por id, só se for de uma caixa da unidade do token. É a porta de TODA escrita (pausa, sinal): id de outra clínica, de
- * caixa de histórico ou inexistente dá `null` — a rota responde 404 igual nos três casos.
+ * caixa de histórico, conversa copiada da Kapso na virada ou inexistente dá `null` — a rota responde 404 igual nos três casos.
  */
 export async function conversaDaUnidade(porta: PortaDoCrm, caixas: Caixas, id: number): Promise<ConversaCw | null> {
   if (!Number.isInteger(id) || id <= 0) return null;
   const c = await porta.conversa(id);
-  return c && caixas.vale.has(Number(c.inbox_id)) ? c : null;
+  return c && caixas.vale.has(Number(c.inbox_id)) && !ehHistoricoArquivadoDaKapso(c) ? c : null;
 }
 
 const texto = (v: unknown, max = 80): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);

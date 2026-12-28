@@ -9,6 +9,7 @@
  * o telefone e a unidade vêm da conversa lida e da caixa dela, NUNCA do pedido; a pessoa só agenda numa caixa cuja unidade tem a chave ligada. Desligada por padrão: sem a unidade na lista de
  * `CHATWOOT_CADASTRAR_AGENDAR_SLUGS` (ou ligada na tela de automações) tudo responde «desligado» e o 📅 nem entra no `menu.js`.
  */
+import { ehHistoricoArquivadoDaKapso } from '../lib/chatwoot-regua.js';
 import type { Request, Response } from 'express';
 import type { Unit } from '@prisma/client';
 import { z } from 'zod';
@@ -128,6 +129,11 @@ async function abrir(req: Request, res: Response, idBruto: unknown): Promise<Con
     res.status(404).json({ error: 'desligado', ligado: false });
     return null;
   }
+  // o histórico copiado na virada é arquivo: cadastro e agendamento por ele sairiam numa conversa que ninguém acompanha
+  if (ehHistoricoArquivadoDaKapso(bruta)) {
+    res.status(422).json({ error: 'esta conversa é o histórico antigo do WhatsApp: use a conversa atual do paciente', codigo: 'historico' });
+    return null;
+  }
   const unit = await portas.unidade(slug).catch(() => null);
   if (!unit || !unit.isActive || !unit.spineEnabled || !unit.spineToken) {
     res.status(404).json({ error: 'a agenda da clínica não está conectada', ligado: false });
@@ -163,7 +169,7 @@ export async function agendarEstadoHandler(req: Request, res: Response): Promise
     const slug = unidadeLigadaNaCaixa(Number.isInteger(caixa) ? caixa : null);
     const contaDaCx = Number.isInteger(caixa) ? contaDaCaixa(caixa) : undefined;
     const tel = CANAIS_COM_TELEFONE.has(String(bruta?.meta?.channel ?? '')) && typeof bruta?.meta?.sender?.phone_number === 'string';
-    let ok = !!slug && tel && !(typeof contaDaCx === 'number' && contaDaCx !== a.c.conta?.conta);
+    let ok = !!slug && tel && !(typeof contaDaCx === 'number' && contaDaCx !== a.c.conta?.conta) && !ehHistoricoArquivadoDaKapso(bruta);
     // a mesma conferência do abrir(): unidade ativa e com a franquia conectada (senão o 📅 apareceria para dar erro em toda conversa)
     if (ok && slug) {
       const unit = await portas.unidade(slug).catch(() => null);

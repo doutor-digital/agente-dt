@@ -143,6 +143,27 @@ export function historicoSilencia(raw: any): boolean {
   if (!etiquetas.some((e) => String(e) === ETIQUETA_HISTORICO)) return false;
   return importadaDaKommo(raw) ? intactaDesdeAImportacao(raw) : true;
 }
+/**
+ * Conversa do histórico do WhatsApp copiado da Kapso na virada (`ops/historico-kapso-crm`): é a marca `meta_conversation_id = 'kapso:<telefone>'` que o importador grava.
+ * Sozinha diz só de onde a conversa veio; quem precisa saber se ela segue arquivada combina com `ehArquivo`.
+ */
+export function vemDoHistoricoDaKapso(raw: any): boolean {
+  const marca: unknown = raw?.additional_attributes?.meta_conversation_id;
+  return typeof marca === 'string' && marca.startsWith('kapso:');
+}
+/** Histórico da Kapso que segue arquivado (resolvido, com a etiqueta `historico`): ninguém age nele nem o escolhe como «a conversa do paciente». */
+export function ehHistoricoArquivadoDaKapso(raw: any, agora: Date = new Date()): boolean {
+  return vemDoHistoricoDaKapso(raw) && ehArquivo(raw, agora);
+}
+/**
+ * Histórico da Kapso em que ninguém mexeu desde a importação: sem atividade depois da última mensagem copiada (`kapso_hist_ate`, epoch em segundos, gravado pelo importador).
+ * Só este prova que «dali para trás é tudo histórico»: etiquetar, atribuir ou resolver em massa gera atividade e sobe a conversa para o topo da lista.
+ */
+export function historicoDaKapsoIntocado(raw: any, agora: Date = new Date()): boolean {
+  const ate = Number(raw?.additional_attributes?.kapso_hist_ate);
+  const atividade = Number(raw?.last_activity_at);
+  return ehHistoricoArquivadoDaKapso(raw, agora) && ate > 0 && atividade > 0 && atividade <= ate;
+}
 /** Arquivo que mesmo assim vale no funil: tem etapa (a do Kommo, gravada na unificação). */
 export function arquivoComEtapa(raw: any, agora: Date = new Date()): boolean {
   const etapa = raw?.custom_attributes?.etapa;

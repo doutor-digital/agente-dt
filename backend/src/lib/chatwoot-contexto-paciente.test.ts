@@ -14,6 +14,7 @@ import {
   LIMITES,
   linhaDoCadastroAntigo,
   montarBloco,
+  portaDoContextoNoChatwoot,
   type ConversaDoContato,
   type ConversaDoHistorico,
   type ContatoLido,
@@ -22,6 +23,7 @@ import {
 } from './chatwoot-contexto-paciente.js';
 import { aoChegar, novaMemoriaDaIa, rodarSofia, type PortasDaIa } from './chatwoot-ia.js';
 import { preambuloDoChatwoot, type ResultadoDaSofia } from './chatwoot-sofia.js';
+import { criarContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { conversaLidaDoChatwoot, type ConversaLida } from './chatwoot-porta.js';
 
 // ── um Chatwoot de mentira, com dois contatos de MESMO nome e telefones diferentes ─────────────────────────────
@@ -66,7 +68,7 @@ function chatwoot(mundo: Mundo) {
       // uma conversa do contato E (de propósito, errada) as dos outros contatos, para o filtro de dono provar o que faz
       return Object.entries(mundo.conversas)
         .filter(([, v]) => v.contatoId === contatoId)
-        .map(([id, v]) => ({ id: Number(id), caixa: v.caixa, contatoId: v.contatoId, ultimaAtividade: v.ultimaAtividade }));
+        .map(([id, v]) => ({ id: Number(id), caixa: v.caixa, contatoId: v.contatoId, ultimaAtividade: v.ultimaAtividade, ...(v.arquivoDaKapso ? { arquivoDaKapso: true } : {}) }));
     },
     async mensagens(conversa) {
       chamadas.push(`mensagens ${conversa}`);
@@ -507,4 +509,28 @@ test('rodada: o seco não empilha — mensagens seguidas da MESMA conversa não 
   await rodarSofia(M, nova().p, novaMemoriaDaIa());
   assert.equal(chamadas, antes + 1);
   soltar.at(-1)!();
+});
+
+test('contexto: o histórico copiado da Kapso na virada não entra no que a Sofia lê, nem ocupa o lugar de uma conversa viva', async () => {
+  const mundo = mundoBase();
+  // mais nova que a 101 de propósito: sem o filtro ela entraria e passaria na frente
+  for (let i = 0; i < LIMITES.conversas; i++) {
+    mundo.conversas[900 + i] = { id: 900 + i, caixa: 12, contatoId: 1, ultimaAtividade: seg('2026-12-05T12:00:00Z') + i, canal: 'x', arquivoDaKapso: true, mensagens: [m(0, 'FALA-DO-HISTORICO')] };
+  }
+  const { porta, chamadas } = chatwoot(mundo);
+  const r = await contextoDoPaciente(porta, entrada);
+  assert.ok(!r.bloco!.includes('FALA-DO-HISTORICO'), 'nenhuma fala do histórico copiado');
+  assert.match(r.bloco!, /Paciente: tenho dor na lombar/);
+  assert.equal(r.medida.conversas, 1);
+  assert.ok(!chamadas.includes('mensagens 900'), 'o arquivo nem é lido');
+});
+
+test('contexto: a porta do Chatwoot reconhece a conversa da Kapso pela marca, e só ela', async () => {
+  const cru = (id: number, additional_attributes: unknown) => ({ id, inbox_id: 12, meta: { sender: { id: 1 } }, last_activity_at: 1, additional_attributes });
+  const lista = [cru(1, { meta_conversation_id: 'kapso:559499990000' }), cru(2, { meta_conversation_id: 't_123' }), cru(3, {})];
+  const ctx = criarContextoChatwoot({ url: 'https://chat.exemplo', conta: 9, token: 't' }, {
+    fetch: (async () => new Response(JSON.stringify({ payload: lista }), { headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch,
+  });
+  const lidas = await portaDoContextoNoChatwoot(ctx).conversas(1);
+  assert.deepEqual(lidas.map((c) => c.arquivoDaKapso), [true, false, false]);
 });

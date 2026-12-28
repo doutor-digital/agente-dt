@@ -20,7 +20,7 @@ import type { CrmTarefa, Unit } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { logger } from '../lib/logger.js';
 import { chamar, contaChatwootDoAmbiente, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
-import { CAIXAS_HISTORICO, CAIXAS_REGUA, conversaDoChatwoot } from '../lib/chatwoot-regua.js';
+import { CAIXAS_HISTORICO, CAIXAS_REGUA, conversaDoChatwoot, ehHistoricoArquivadoDaKapso } from '../lib/chatwoot-regua.js';
 import { caixasDaUnidade } from '../lib/robos-estado.js';
 import { chatDoChatwoot } from '../lib/chatwoot-regua-worker.js';
 import { caixaWhatsappOficial, modelosDaCaixa } from '../lib/disparo/chatwoot/canal.js';
@@ -293,6 +293,8 @@ export async function lerAlvo(r: Resolvida, conversaId: number): Promise<Alvo | 
   const caixa = Number(raw?.inbox_id);
   if (CAIXAS_REGUA[caixa] !== r.unit.slug) return { status: 403, erro: 'esta conversa não é de uma caixa desta unidade' };
   if (CAIXAS_HISTORICO.has(caixa)) return { status: 422, erro: 'esta conversa é do histórico antigo do celular: não dá para agendar por ela' };
+  // o histórico copiado na virada abre pela tela («conversas anteriores»): nada se agenda, pausa ou registra por ele
+  if (ehHistoricoArquivadoDaKapso(raw)) return { status: 422, erro: 'esta conversa é o histórico antigo do WhatsApp: use a conversa atual do paciente (se não houver, abra uma conversa nova com ele)' };
   const conv = conversaDoPublico(raw);
   if (!conv) return { status: 422, erro: 'esta conversa é de um grupo ou não tem contato: não dá para agendar' };
   return { conversaId, caixa, contatoId: conv.contatoId, nome: (conversaDoChatwoot(raw)?.nome || 'Contato').slice(0, 120), raw };
@@ -311,7 +313,7 @@ async function conversaDoContato(r: Resolvida, contatoId: number): Promise<Alvo 
   if (!lista) return { status: 504, erro: DEMOROU };
   const itens = Array.isArray((lista as { payload?: unknown[] })?.payload) ? ((lista as { payload: Array<{ id?: unknown; inbox_id?: unknown; last_activity_at?: unknown }> }).payload) : [];
   const daUnidade = itens
-    .filter((c) => CAIXAS_REGUA[Number(c?.inbox_id)] === r.unit.slug && !CAIXAS_HISTORICO.has(Number(c?.inbox_id)) && Number.isInteger(Number(c?.id)))
+    .filter((c) => CAIXAS_REGUA[Number(c?.inbox_id)] === r.unit.slug && !CAIXAS_HISTORICO.has(Number(c?.inbox_id)) && Number.isInteger(Number(c?.id)) && !ehHistoricoArquivadoDaKapso(c))
     .sort((a, b) => (Number(b?.last_activity_at) || 0) - (Number(a?.last_activity_at) || 0));
   if (!daUnidade.length) return { status: 422, erro: 'este contato ainda não tem conversa nesta unidade: abra a conversa dele no CRM e agende por lá' };
   return lerAlvo(r, Number(daUnidade[0]!.id));
