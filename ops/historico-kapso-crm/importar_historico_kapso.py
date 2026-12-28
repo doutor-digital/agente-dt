@@ -10,7 +10,7 @@ Roda no HOSPEDEIRO da VPS do CRM (python3, só biblioteca padrão). Dado de paci
 --pasta (crie com chmod 700). A chave da Kapso vem do arquivo --chave-arquivo (600), nunca impressa.
 
   baixar        --pnid P --pasta D                      baixa TODAS as mensagens do número na Kapso (cache jsonl)
-  medir         --pnid P --pasta D --corte ISO          conta o que entraria (só leitura, sem banco)
+  medir         --pnid P --pasta D --corte ISO          conta o que entraria (só leitura; com --caixa também lê o banco do CRM)
   gravar        --pnid P --pasta D --corte ISO --conta C --caixa X [--so-telefone T] [--limite N] [--seco]
   desfazer-sql  --conta C --caixa X [--marca M]         só IMPRIME o SQL de desfazer (não executa)
 
@@ -192,7 +192,7 @@ def ler(a, corte_ts):
             origens[k.get('origin') or '?'] += 1
             por[chave].append(dict(wamid=wamid, tel=tel, bsuid=bsuid, nome=(k.get('contact_name') or '').strip(),
                                    entrada=entrada, texto=t, ts=ts, origem=k.get('origin') or '',
-                                   fone=bruto if entrada else '', falhou=k.get('status') == 'failed'))
+                                   fone=bruto, falhou=k.get('status') == 'failed'))
     return por, pulos, tipos, origens
 
 
@@ -247,7 +247,7 @@ $travas$;
 -- idempotência: wamid que já está na caixa (de rodada anterior OU da caixa viva) não entra de novo
 DELETE FROM kh WHERE EXISTS (SELECT 1 FROM messages m WHERE m.inbox_id = {caixa} AND m.source_id = kh.wamid);
 CREATE TEMP TABLE kc ON COMMIT DROP AS
-  SELECT chave, max(fone) fone, max(v1) v1, max(v2) v2, max(bsuid) bsuid, max(nome) nome, min(em) primeira, max(em) ultima, count(*) n,
+  SELECT chave, COALESCE(max(fone) FILTER (WHERE entrada), max(fone)) fone, max(v1) v1, max(v2) v2, max(bsuid) bsuid, max(nome) nome, min(em) primeira, max(em) ultima, count(*) n,
          NULL::bigint contact_id, NULL::bigint ci_id, NULL::bigint conv_id, false contato_novo, false conversa_nova
   FROM kh GROUP BY chave;
 -- contact_inbox do histórico (rodada anterior)
@@ -280,6 +280,14 @@ UPDATE kc SET ci_id = ins.id FROM ins WHERE ins.source_id = CASE WHEN kc.v1 <> '
 -- conversa do histórico (rodada anterior)
 UPDATE kc SET conv_id = c.id FROM conversations c
   WHERE c.account_id = {conta} AND c.inbox_id = {caixa} AND c.additional_attributes->>'kapso_hist_chave' = kc.chave;
+-- o Chatwoot rola a conversa para trás por «id menor» em ordem de data: mensagem mais VELHA inserida depois (id maior) some da rolagem.
+-- A conversa que traria isso (o sync não tinha terminado) é PULADA e listada; as outras seguem. Para refazê-la: desfazer-sql e gravar de novo.
+CREATE TEMP TABLE kpulada ON COMMIT DROP AS
+  SELECT DISTINCT kc.chave, kc.conv_id FROM kh JOIN kc USING (chave) WHERE kc.conv_id IS NOT NULL
+   AND kh.em < (SELECT max(m.created_at) FROM messages m WHERE m.conversation_id = kc.conv_id AND m.additional_attributes->>'importado' = '{marca}');
+DELETE FROM kh WHERE chave IN (SELECT chave FROM kpulada);
+DELETE FROM kc WHERE chave IN (SELECT chave FROM kpulada);
+SELECT 'PULADAS_FORA_DE_ORDEM ' || count(*) || ' ' || coalesce(string_agg(conv_id::text, ',' ORDER BY conv_id), '') FROM kpulada;
 WITH ins AS (
   INSERT INTO conversations (account_id, inbox_id, status, contact_id, contact_inbox_id, created_at, updated_at, last_activity_at,
                              additional_attributes, custom_attributes, agent_last_seen_at, assignee_last_seen_at, contact_last_seen_at,
@@ -290,17 +298,6 @@ WITH ins AS (
   FROM kc WHERE kc.conv_id IS NULL
   RETURNING id, additional_attributes->>'kapso_hist_chave' AS chave)
 UPDATE kc SET conv_id = ins.id, conversa_nova = true FROM ins WHERE ins.chave = kc.chave;
--- o Chatwoot rola a conversa para trás por «id menor» em ordem de data: mensagem mais VELHA inserida depois (id maior) some da rolagem.
--- Re-rodada que traria isso é recusada: desfazer-sql e gravar de novo, inteiro.
-DO $ordem$
-BEGIN
-  IF EXISTS (SELECT 1 FROM kh JOIN kc USING (chave) WHERE NOT kc.conversa_nova
-             AND kh.em < (SELECT max(m.created_at) FROM messages m WHERE m.conversation_id = kc.conv_id
-                          AND m.additional_attributes->>'importado' = '{marca}')) THEN
-    RAISE EXCEPTION 'TRAVA: chegaram mensagens mais antigas que as já importadas (o sync não tinha terminado). Rode desfazer-sql e depois gravar de novo';
-  END IF;
-END
-$ordem$;
 -- conversa que já existia (re-rodada) só avança a última atividade se ninguém a reabriu
 UPDATE conversations c SET last_activity_at = kc.ultima FROM kc
   WHERE c.id = kc.conv_id AND NOT kc.conversa_nova AND c.status = 1 AND c.last_activity_at < kc.ultima;
@@ -326,9 +323,17 @@ SELECT 'REG ' || json_build_object('chave_fim', right(chave, 4), 'contato', cont
 """
 
 
+def sem_fim_de_copy(t):
+    """Uma linha só com \\. encerra o COPY do psql, mesmo dentro de um campo CSV."""
+    t = t.replace('\r\n', '\n').replace('\r', '\n')
+    return t.replace('\\.', '\\ .') if '\\.' in t.split('\n') else t
+
+
 def psql(sql):
-    pg = subprocess.run(['docker', 'ps', '-q', '-f', 'name=chatwoot_postgres'], capture_output=True, text=True).stdout.split()[0]
-    return subprocess.run(['docker', 'exec', '-i', pg, 'sh', '-c',
+    pg = subprocess.run(['docker', 'ps', '-q', '-f', 'name=chatwoot_postgres'], capture_output=True, text=True).stdout.split()
+    if not pg:
+        sys.exit('não achei o contêiner chatwoot_postgres: rode no hospedeiro da VPS do CRM')
+    return subprocess.run(['docker', 'exec', '-i', pg[0], 'sh', '-c',
                            'psql -v ON_ERROR_STOP=1 -X -q -At -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-chatwoot_production}"'],
                           input=sql, text=True, capture_output=True)
 
@@ -371,10 +376,7 @@ def gravar(a):
     for c in chaves:
         for m in sorted(por[c], key=lambda x: x['ts']):
             v1, v2 = variantes(m['tel'])
-            conteudo = m['texto'].replace('\r\n', '\n')
-            if conteudo == '\\.' or '\n\\.\n' in f'\n{conteudo}\n':
-                conteudo = conteudo.replace('\\.', '\\ .')
-            w.writerow([m['wamid'], c, v1, v2, m['bsuid'], m['nome'], 't' if m['entrada'] else 'f', conteudo, utc(m['ts']), m['origem'], m['fone'], 't' if m['falhou'] else 'f'])
+            w.writerow([m['wamid'], c, v1, v2, m['bsuid'], sem_fim_de_copy(m['nome']), 't' if m['entrada'] else 'f', sem_fim_de_copy(m['texto']), utc(m['ts']), m['origem'], m['fone'], 't' if m['falhou'] else 'f'])
     sql = SQL.format(dados=buf.getvalue(), conta=int(a.conta), caixa=int(a.caixa), marca=a.marca.replace("'", ''),
                      pnid=str(int(a.pnid)), corte=utc(corte_de(a.corte)),
                      fim='ROLLBACK' if a.seco else 'COMMIT')
@@ -394,6 +396,9 @@ CREATE TEMP TABLE alvo ON COMMIT DROP AS SELECT id, contact_id, contact_inbox_id
   WHERE account_id = {c} AND inbox_id = {x} AND additional_attributes->>'importado' = '{m}';
 -- equipe mexeu (mensagem, nota ou atividade sem a marca): a conversa fica INTEIRA, com o histórico, e a re-rodada a reconhece
 DELETE FROM alvo WHERE EXISTS (SELECT 1 FROM messages WHERE conversation_id = alvo.id AND coalesce(additional_attributes->>'importado', '') <> '{m}');
+-- ou mexeu sem escrever (campo do cartão, responsável, outra etiqueta)
+DELETE FROM alvo WHERE EXISTS (SELECT 1 FROM conversations c WHERE c.id = alvo.id AND (coalesce(c.custom_attributes, '{{}}'::jsonb) <> '{{}}'::jsonb
+  OR c.assignee_id IS NOT NULL OR coalesce(c.cached_label_list, '') <> 'historico'));
 DELETE FROM messages WHERE inbox_id = {x} AND additional_attributes->>'importado' = '{m}' AND conversation_id IN (SELECT id FROM alvo);
 DELETE FROM taggings WHERE taggable_type = 'Conversation' AND taggable_id IN (SELECT id FROM alvo);
 DELETE FROM conversations WHERE id IN (SELECT id FROM alvo);

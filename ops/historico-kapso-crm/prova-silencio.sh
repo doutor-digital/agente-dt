@@ -21,7 +21,7 @@ cw() { docker exec -i "$CW" sh -c 'psql -v ON_ERROR_STOP=1 -X -At -F" " -U "${PO
 dd_() { docker exec -i "$DD" sh -c 'psql -v ON_ERROR_STOP=1 -X -At -F" " -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-postgres}"'; }
 
 # id interno (banco do CRM), display_id (o que a API, o agente e a régua usam), id do contato, telefone
-echo "select c.id, c.display_id, c.contact_id, coalesce(ct.phone_number, '') from conversations c join contacts ct on ct.id = c.contact_id
+echo "select c.id, c.display_id, c.contact_id, coalesce(c.additional_attributes->>'kapso_hist_chave', '') from conversations c join contacts ct on ct.id = c.contact_id
       where c.account_id = $CONTA and c.inbox_id = $CAIXA and c.additional_attributes->>'importado' = '$MARCA' order by c.id;" | cw > "$TMP/convs" || { echo "não li o banco do CRM"; exit 2; }
 N=$(wc -l < "$TMP/convs")
 [ "$N" -gt 0 ] || { echo "nenhuma conversa importada com a marca $MARCA na caixa $CAIXA"; exit 2; }
@@ -133,10 +133,15 @@ if not controle:
 if not (completo and completo_e):
     print('SEM CONTROLE  mais de 30 páginas: a leitura não chegou até T0'); sys.exit(1)
 canon = lambda t: t[:4] + t[5:] if len(t) == 13 and t.startswith('55') and t[4] == '9' else t
-importados = {canon(l.split(' ')[3].lstrip('+')) for l in open(e['TMP'] + '/convs').read().splitlines()} - {''}
-escreveu = {canon(m['kapso'].get('phone_number') or '') for m in entradas if int(m['timestamp']) >= t0 - 86400}
+# a chave do importador é o telefone sem o 9 ou, sem telefone, o BSUID; a outra ponta da mensagem é lida como ele lê
+importados = {l.split(' ')[3] for l in open(e['TMP'] + '/convs').read().splitlines()} - {''}
+def chaves(m):
+    entrada = m['kapso'].get('direction') == 'inbound'
+    tel = ''.join(c for c in (m['kapso'].get('phone_number') or (m.get('from') if entrada else m.get('to')) or '') if c.isdigit())
+    return {canon(tel), (m.get('from_user_id') if entrada else m.get('to_user_id')) or ''} - {''}
+escreveu = set().union(set(), *(chaves(m) for m in entradas if int(m['timestamp']) >= t0 - 86400))
 desde = [m for m in controle if int(m['timestamp']) >= t0]
-soltas = [m for m in desde if canon(m['kapso'].get('phone_number') or '') in importados - escreveu]
+soltas = [m for m in desde if chaves(m) & importados and not chaves(m) & escreveu]
 print(f"{'FALHOU       ' if soltas else 'OK           '} envios pela API desde T0: {len(desde)}; para importado que não escreveu nas últimas 24 h: {len(soltas)} (controle: {len(controle)} envios vistos)")
 sys.exit(1 if soltas else 0)
 PY

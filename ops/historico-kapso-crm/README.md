@@ -24,7 +24,7 @@ python3 $S desfazer-sql --conta C --caixa X                # só IMPRIME o SQL d
 1. **PR #918 publicado** (a Sofia e as varreduras do agente ignoram o histórico copiado).
 2. **A caixa existe** e é a do número (o script confere a conta e o `phone_number_id` e recusa caixa errada).
 3. **O sync da coexistência terminou**: `baixar` duas vezes, com intervalo, e a contagem não muda. Se mensagens antigas chegarem
-   depois do `gravar`, a re-rodada é recusada (entrariam fora de ordem): `desfazer-sql` e `gravar` de novo.
+   depois do `gravar`, a re-rodada pula e lista a conversa afetada (entrariam fora de ordem): `desfazer-sql` e `gravar` de novo.
 4. `<pasta>/.token` (600) para a prova de silêncio conferir a tela.
 
 ## Por que nada dispara
