@@ -108,7 +108,8 @@ function normalizarResposta(s: string): string {
 import { podarHistorico } from './history-window.js';
 import { caracteresDoSistema, type ColetorDoContexto } from '../lib/registro-do-contexto.js';
 import { mensagensParaPlanoB, semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
-import { limpezaDaFrente, limpezaDoHistorico, notaDaFrente, MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, avisarSeAFrenteFoiBloqueada, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
+import { qualificarPeloCodigo } from './qualificacao-pelo-codigo.js';
+import { frenteComSonnet55Ligada, limpezaDaFrente, limpezaDoHistorico, notaDaFrente, MAX_TOKENS_DO_AQUECIMENTO, MODELOS_DA_FRENTE, TIMEOUT_DA_FRENTE_MS, atenderPelaFrente, comMensagensParaOpenAI, criarModeloDaFrente, criarModeloDaFrenteForaDaAnthropic, ferramentaPassarTurno, ferramentasParaOpenAI, avisarSeAFrenteFoiBloqueada, frenteHaikuLigadaNaUnidade, frenteLigadaNaUnidade, limparRaciocinioParaAUnidade, modeloDaFrenteDaUnidade, semRaciocinioDaFrente, type ModeloDaFrente } from './ia-barata-na-frente.js';
 import { alvoDoReescritor, podeRefazerNoPrincipal, type PlanoBEmUso } from './pos-processamento-plano-b.js';
 import { sanearHistorico, TEXTO_FERRAMENTA_INTERROMPIDA } from './historico-orfao.js';
 import { toolsParaOpenAI } from './tools-openai.js';
@@ -2885,6 +2886,18 @@ export async function buildAgentGraph(
   // simulação: a conversa de teste fica na memória do processo, num saver só dela — nunca no Postgres do atendimento
   const checkpointer = sim ? sim.checkpointer : await getCheckpointer();
   const compiled = workflow.compile({ checkpointer });
+
+  // Chave `ia-barata-frente-sonnet-55`: no fim do turno o CÓDIGO grava a qualificação que nenhum modelo gravou (vira evento na Meta).
+  if (frenteLigada && kommoClient && frenteComSonnet55Ligada(unit.slug)) {
+    const kommo = kommoClient;
+    const invocar = compiled.invoke.bind(compiled);
+    compiled.invoke = (async (...args: Parameters<typeof invocar>) => {
+      const fim = (await invocar(...args)) as AgentStateType;
+      const leadId = Number(fim.leadId || leadIdDaConversa || 0);
+      await qualificarPeloCodigo({ unit, leadId, kommo, recorder, tz: fusoDaUnidade(unit), regras: leadFieldRules, mensagens: fim.messages });
+      return fim;
+    }) as typeof compiled.invoke;
+  }
 
   return compiled;
 }
