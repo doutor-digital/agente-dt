@@ -19,6 +19,7 @@ import {
   type MudancaDeEtapa,
   type Plano,
 } from './organizacao-ia-regras.js';
+import { instrucao } from './organizacao-ia-leitura.js';
 
 // terça-feira 22/12/2026, 15:00 (Brasília)
 const AGORA = Date.parse('2026-12-22T18:00:00Z') / 1000;
@@ -312,6 +313,32 @@ test('«volto dia 4»: a data dita pelo paciente vale; data no passado ou longe 
   assert.equal(etapa(organizar(VAI_PENSAR, { ...b, data_para_voltar: null }, {}, { ...SALTO, diasRetomarPadrao: 3 }))?.retomarEm, '2026-12-25');
 });
 
+test('sem data combinada e `dias_retomar_padrao: null`: EM ESPERA com o motivo e SEM «Retomar em»; o plano diz isso', () => {
+  const semPadrao = { ...SALTO, diasRetomarPadrao: null };
+  const b: FatosBrutos = { situacao: 'vai_pensar', trecho_situacao: 'Vou pensar e converso com minha esposa, depois te falo' };
+  const e = etapa(organizar(VAI_PENSAR, b, {}, semPadrao));
+  assert.equal(e?.alvo, 'ESPERA');
+  assert.equal(e?.motivoDaEspera, 'Vai decidir');
+  assert.equal(e?.retomarEm, undefined);
+  assert.equal(e?.origemDaData, 'sem_data');
+  assert.match(e?.porque ?? '', /sem data combinada: não preencho «Retomar em»/);
+  // já em EM ESPERA: completa o motivo se falta; com motivo não sobra nada a gravar
+  const emEspera = { etapa: 'ESPERA' as const, etapaNome: 'EM ESPERA' };
+  assert.equal(etapa(organizar(VAI_PENSAR, b, emEspera, semPadrao))?.soCampos, true);
+  assert.equal(etapa(organizar(VAI_PENSAR, b, { ...emEspera, motivoDaEspera: 'Vai decidir' }, semPadrao)), undefined);
+});
+
+test('`dias_retomar_padrao: null` e o paciente DEU data: vale a data, respeitando `max_dias_retomar`', () => {
+  const semPadrao = { ...SALTO, diasRetomarPadrao: null };
+  const b: FatosBrutos = { situacao: 'volta_com_data', trecho_situacao: 'Vou pensar e converso com minha esposa, depois te falo', data_para_voltar: '2027-01-04' };
+  const e = etapa(organizar(VAI_PENSAR, b, {}, semPadrao));
+  assert.equal(e?.retomarEm, '2027-01-04');
+  assert.equal(e?.origemDaData, 'paciente');
+  const longe = etapa(organizar(VAI_PENSAR, { ...b, data_para_voltar: '2029-01-01' }, {}, semPadrao));
+  assert.equal(longe?.retomarEm, undefined);
+  assert.match(longe?.porque ?? '', /fora do prazo aceito/);
+});
+
 test('«vou pensar» dito ANTES e superado pelo que veio depois não vale (a frase tem de estar no fim da conversa)', () => {
   const falas = [...VAI_PENSAR, fala('SOFIA', 'Claro! Qualquer dúvida estou aqui.', hora(3) + 60), fala('PACIENTE', 'Na verdade pode marcar sim, quarta de manhã serve', hora(1)), fala('PACIENTE', 'Moro em Salto', hora(1) + 30), fala('PACIENTE', 'Pode confirmar?', hora(1) + 60)];
   const { fatos, recusas } = conferirFatos({ situacao: 'vai_pensar', trecho_situacao: 'Vou pensar e converso com minha esposa, depois te falo' }, falas);
@@ -505,18 +532,37 @@ test('produção: confirmado + TODAS as chaves válidas vale; chave faltando ou 
   assert.equal(lerParametros({ ...parametrosDe(SALTO, true), hora_varredura_final: null }).problemas.length, 0);
 });
 
-test('produção: o arquivo ops/organizacao-ia/parametros.json (o que o João edita) vale para o código — e nasce NÃO confirmado', async () => {
+test('produção: o arquivo ops/organizacao-ia/parametros.json vale para o código, com as respostas da Dra. Luana (28/12)', async () => {
   const { readFileSync } = await import('node:fs');
   const { fileURLToPath } = await import('node:url');
   const arq = JSON.parse(readFileSync(fileURLToPath(new URL('../../../ops/organizacao-ia/parametros.json', import.meta.url)), 'utf8')) as Record<string, Record<string, unknown>>;
-  for (const slug of ['doutor-hernia-salto', 'doutor-hernia-tatui']) {
-    assert.equal(arq[slug].parametros_confirmados, false, `${slug}: o arquivo do repositório nunca vem confirmado (só o João confirma, depois da resposta dela)`);
-    const { problemas } = lerParametros(arq[slug]);
-    assert.deepEqual(problemas, [], `${slug}: ${problemas.join('; ')}`);
-    assert.equal(parametrosParaProducao(slug, { organizacao_ia: arq[slug] })?.ok, false, 'ainda sem confirmar: não roda');
-    assert.equal(parametrosParaProducao(slug, { organizacao_ia: { ...arq[slug], parametros_confirmados: true } })?.ok, true, 'confirmando, vale');
-    assert.deepEqual(lerParametros(arq[slug]).config, SUGESTOES_DA_UNIDADE[slug], 'as sugestões do arquivo são as do código de teste');
+  const cidades: Record<string, string[]> = {
+    'doutor-hernia-salto': ['Salto', 'Indaiatuba', 'Pirapora do Bom Jesus', 'Monte Mor', 'Elias Fausto', 'Porto Feliz', 'Cabreúva'],
+    'doutor-hernia-tatui': ['Tatuí', 'Araçoiaba da Serra', 'Capela do Alto'],
+  };
+  for (const slug of Object.keys(cidades)) {
+    const r = parametrosParaProducao(slug, { organizacao_ia: arq[slug] });
+    assert.ok(r?.ok, `${slug}: ${r && !r.ok ? r.motivo : ''}`);
+    assert.deepEqual(r.config.cidades, cidades[slug]);
+    assert.equal(r.config.diasRetomarPadrao, null);
+    assert.equal(r.config.diasNaoDeuContinuidade, 3);
+    assert.equal(r.config.horasNaoInteragiu, 24);
+    assert.equal(r.config.notaNoCartao, true);
+    assert.equal(r.config.horaVarreduraFinal, null);
+    assert.equal(r.config.rebaixaQuente, false);
+    assert.equal(r.config.exigeRespostaDaClinica, true);
+    assert.equal(r.config.doresExtras.length, 10);
+    assert.match(instrucao(r.config.doresExtras), /TAMBÉM trata: dor na coluna lombar \(lombalgia\)/);
   }
+});
+
+test('`dias_retomar_padrao: null` vale em produção; chave ausente continua sendo recusada', () => {
+  const r = parametrosParaProducao('doutor-hernia-salto', salvo('doutor-hernia-salto', { dias_retomar_padrao: null }));
+  assert.equal(r?.ok && r.config.diasRetomarPadrao, null);
+  const sem = salvo('doutor-hernia-salto');
+  delete (sem.organizacao_ia as Record<string, unknown>).dias_retomar_padrao;
+  const r2 = parametrosParaProducao('doutor-hernia-salto', sem);
+  assert.match(r2 && !r2.ok ? r2.motivo : '', /«dias_retomar_padrao»/);
 });
 
 test('as regras de dinheiro, plano e os nomes dos motivos vêm da config: «nada» não mexe; outro nome de motivo é usado', () => {
@@ -607,4 +653,11 @@ test('paciente que nunca escreveu (só a clínica falou): mesmo depois do prazo,
 
 test('controle: veio do anúncio há 40 min: sem mudança', () => {
   assert.deepEqual(organizar([fala('PACIENTE', AD, min(40)), fala('SOFIA', 'Olá! Com quem eu falo?', min(39))], {}).mudancas, []);
+});
+
+test('COMPARECEU: motivo que sobrou de uma espera anterior não segura a data nova; se o diário viu o cartão em EM ESPERA depois da fala, segura', () => {
+  const b: FatosBrutos = { situacao: 'volta_com_data', trecho_situacao: 'Vou pensar e converso com minha esposa, depois te falo', data_para_voltar: '2027-01-04' };
+  const compareceu = { etapa: 'COMPARECEU' as const, etapaNome: 'COMPARECEU', motivoDaEspera: 'Vai decidir' };
+  assert.equal(etapa(organizar(VAI_PENSAR, b, compareceu))?.alvo, 'ESPERA');
+  assert.equal(etapa(organizar(VAI_PENSAR, b, { ...compareceu, vistoNaEsperaEm: AGORA })), undefined);
 });

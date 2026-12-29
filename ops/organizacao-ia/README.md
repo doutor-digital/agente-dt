@@ -15,7 +15,7 @@ A IA (Haiku 5.5) só **extrai fatos** com a frase do paciente: cidade onde mora,
 | Quente = cidade da lista da unidade (configurável) **e** dor que a clínica trata **e** intenção de marcar (perguntou dia/horário, aceitou horário, pediu endereço, mandou dados, disse que quer marcar). Preço sozinho não conta. Conversa por parente: vale, olhando o paciente | ★ Quente |
 | Falta um dos três (cidade não dita fica Morno até aparecer) | Morno |
 | Só o anúncio/cumprimento, ou não é caso (outra cidade que não vai, sem interesse, engano, outra patologia, sem dinheiro, só plano) | Frio |
-| «Vou pensar», «vou me organizar», «vou ver com a família», ou deu data | EM ESPERA + «Retomar em» (a data dita; senão +7 dias, pulando dia sem agenda) + ⊘ Motivo da espera |
+| «Vou pensar», «vou me organizar», «vou ver com a família», ou deu data | EM ESPERA + «Retomar em» (a data dita; sem data, `dias_retomar_padrao`: hoje `null` = não preenche) + ⊘ Motivo da espera |
 | Sem dinheiro agora e «vou me organizar» | EM ESPERA «Financeiro agora não» |
 | Sem dinheiro e encerrou / só aceita plano de saúde (24 h calado) | Frio + PERDIDO «Sem condições financeira» / «Plano de Saúde» |
 | Só o anúncio, clínica falou, 24 h depois da 1ª mensagem | PERDIDO «Não interagiu» |
@@ -35,23 +35,23 @@ Se a clínica **nunca respondeu** o paciente, não é «não interagiu» (é fil
 ## Parâmetros por unidade: onde o João só troca valores
 
 **Nenhum valor de regra está fixo no código de produção.** Todos moram no arquivo **`ops/organizacao-ia/parametros.json`** (um bloco por unidade, cada chave explicada no próprio arquivo) e vão para `units.pipeline_intents.organizacao_ia` (JSON no banco: muda por SQL, sem deploy).
-O arquivo vem do repositório com as **SUGESTÕES** enviadas à Dra. Luana e `"parametros_confirmados": false`. **Enquanto for `false` (ou faltar qualquer chave, ou houver valor inválido) a automação não roda — nem em seco: não lê conversa, não chama a IA, não registra nada** (provado por teste; o log avisa de 6 em 6 h «aguardando os parâmetros da Dra. Luana»). As sugestões só valem em teste automatizado.
+O arquivo do repositório traz as **RESPOSTAS da Dra. Luana** (PDF de 28/12) com `"parametros_confirmados": true`. Carregar no banco continua sendo um passo à parte. **Enquanto for `false` (ou faltar qualquer chave, ou houver valor inválido) a automação não roda — nem em seco: não lê conversa, não chama a IA, não registra nada** (provado por teste; o log avisa de 6 em 6 h «aguardando os parâmetros da Dra. Luana»). As sugestões do código só valem em teste automatizado.
 
-Quando ela responder:
-1. Edite os valores em `parametros.json` e ponha `"parametros_confirmados": true` nas duas unidades.
+Para mudar um valor:
+1. Edite em `parametros.json`.
 2. `bash ops/organizacao-ia/carregar-parametros.sh` — confere tudo (recusa chave faltando/inválida ou não confirmado) e imprime a tabela de valores e o **SQL**. `--mostrar` só imprime a tabela.
 3. O João roda o SQL (escrita em produção; vale em até 30 s). Para ver o que está carregado: `parametros-carregados.sql` (só leitura).
 
-| Chave | O que muda | Sugestão Salto | Sugestão Tatuí |
+| Chave | O que muda | Salto (29/12) | Tatuí (29/12) |
 |---|---|---|---|
-| `cidades` | região atendida (para o Quente) | Salto, Itu, Indaiatuba, Itupeva | **vazia** (ninguém é Quente até ela responder) |
-| `dores_extras` | dores além de coluna/hérnia/ciático (joelho, ombro, quadril, fibromialgia…) | `[]` | `[]` |
+| `cidades` | região atendida (para o Quente) | Salto, Indaiatuba, Pirapora do Bom Jesus, Monte Mor, Elias Fausto, Porto Feliz, Cabreúva | Tatuí, Araçoiaba da Serra, Capela do Alto |
+| `dores_extras` | o que a clínica diz que conta (vai ao pedido da IA como «também trata») | 10 itens, todos de coluna | os mesmos |
 | `horas_nao_interagiu` | PERDIDO «Não interagiu» depois da 1ª mensagem | 24 | 24 |
 | `dias_nao_deu_continuidade` | PERDIDO de quem conversou e parou | 3 | 3 |
 | `horas_encerrado` | silêncio antes de fechar por dinheiro/plano | 24 | 24 |
-| `dias_retomar_padrao` / `max_dias_retomar` | «Retomar em» sem data do paciente / teto da data dele | 7 / 180 | 7 / 180 |
+| `dias_retomar_padrao` / `max_dias_retomar` | «Retomar em» sem data do paciente (`null` = não preenche) / teto da data dele | `null` / 180 | `null` / 180 |
 | `hora_varredura_final` | varredura do fim do dia (`null` = fim da agenda + 30 min) | `null` | `null` |
-| `nota_no_cartao` | nota curta dizendo o que mudou | false | false |
+| `nota_no_cartao` | nota curta dizendo o que mudou | true | true |
 | `rebaixa_quente` | pode baixar um Quente que a conversa não sustenta | false | false |
 | `exige_resposta_da_clinica` | «Não interagiu» só se a clínica respondeu | true | true |
 | `sem_dinheiro_voltando` | «vou me organizar»: `espera` ou `nada` | espera | espera |
@@ -98,6 +98,7 @@ Não são «regra» e ficam em variável de ambiente (ajuste sem mexer em regra)
 - «marcou» vale por 72 h e cai se a conversa falar em desmarcar/remarcar depois. Unidade sem o CRM da franquia: não move para CONFERIR.
 - Relatório no grupo da secretária: chave `organizacao-ia-relatorio` (nasce desligada), grupo em `grupo_relatorio` (Salto preenchido; Tatuí vazio), envio por `ORGANIZACAO_IA_RELATORIO_EVOLUTION_URL` (+ `_HEADER`/`_VALUE`, com queda para `EVOLUTION_ALERT_*`).
 - Campo ⌂ Cidade de Tatuí: `node ops/organizacao-ia/campo-cidade-tatui.mjs` (mede) e `... criar` (cria). O código acha o campo pelo nome. Depois de criado, os outros robôs que gravam ⌂ Cidade por nome também passam a gravá-lo em Tatuí.
+- Sem data combinada e `dias_retomar_padrao: null` (29/12): EM ESPERA só com o motivo. Dois efeitos de outros robôs: o `parados` leva a PERDIDO, sem régua, o cartão de EM ESPERA quieto há 30 dias que **não** esteja Quente/Morno; a tela «Conferir» lista «Em EM ESPERA sem data para retomar»; e, com a `volta-espera` ligada (Salto e Tatuí estão), o paciente que escreve algo volta a EM QUALIFICAÇÃO. A automação só o leva de novo se ele disser algo novo (quem o tirou de lá à mão é respeitado).
 - Quem nunca escreveu nada (só a clínica falou: disparo, resgate, retomada) não é tocado. O prazo do «Não interagiu» conta da última fala do paciente.
 
 ## Ponto de atenção: ◷ Data da Consulta

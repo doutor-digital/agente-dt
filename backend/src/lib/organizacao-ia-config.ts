@@ -31,8 +31,8 @@ export interface ConfigDaUnidade {
   diasNaoDeuContinuidade: number;
   /** horas do paciente calado antes de PERDIDO por «sem dinheiro» ou «só plano de saúde» (fechar no meio da conversa não vale) */
   horasEncerrado: number;
-  /** dias até «Retomar em» quando o paciente não deu data */
-  diasRetomarPadrao: number;
+  /** dias até «Retomar em» quando o paciente não deu data; null = sem data combinada não se preenche «Retomar em» (Dra. Luana, 29/12) */
+  diasRetomarPadrao: number | null;
   /** teto da data que o paciente dá para voltar */
   maxDiasRetomar: number;
   /** hora local (HH:MM) da varredura do fim do dia; null = fim da agenda da clínica + 30 min */
@@ -94,13 +94,13 @@ export const CHAVES_DOS_PARAMETROS: ReadonlyArray<{ chave: string; oQueE: string
   { chave: 'horas_nao_interagiu', oQueE: 'horas desde a última mensagem do paciente, sem ele dizer nada além do anúncio, para PERDIDO «Não interagiu».' },
   { chave: 'dias_nao_deu_continuidade', oQueE: 'dias parado, de quem conversou, para PERDIDO «Não deu continuidade».' },
   { chave: 'horas_encerrado', oQueE: 'horas de silêncio antes de fechar por «sem dinheiro» ou «só plano de saúde».' },
-  { chave: 'dias_retomar_padrao', oQueE: 'dias até «Retomar em» quando o paciente não deu data.' },
-  { chave: 'max_dias_retomar', oQueE: 'a data que o paciente der só vale até tantos dias; além disso usa o padrão.' },
+  { chave: 'dias_retomar_padrao', oQueE: 'dias até «Retomar em» quando o paciente não deu data; null = não preenche (vai para EM ESPERA só com o motivo).' },
+  { chave: 'max_dias_retomar', oQueE: 'a data que o paciente der só vale até tantos dias; além disso usa o padrão (padrão null = fica sem «Retomar em»).' },
   { chave: 'hora_varredura_final', oQueE: 'hora local «HH:MM» da varredura do fim do dia; null = fim da agenda + 30 min.' },
   { chave: 'nota_no_cartao', oQueE: 'true = deixa uma nota curta no cartão dizendo o que mudou.' },
   { chave: 'rebaixa_quente', oQueE: 'true = pode baixar um «Quente» que a conversa não sustenta (false = nunca rebaixa).' },
   { chave: 'exige_resposta_da_clinica', oQueE: 'true = «Não interagiu» só se a clínica chegou a responder.' },
-  { chave: 'sem_dinheiro_voltando', oQueE: '«espera» = EM ESPERA + Retomar em; «nada» = não mexe na etapa.' },
+  { chave: 'sem_dinheiro_voltando', oQueE: '«espera» = EM ESPERA («Retomar em» só se houver data); «nada» = não mexe na etapa.' },
   { chave: 'sem_dinheiro_encerrou', oQueE: '«perdido» = PERDIDO com o motivo de sem condições; «nada» = não mexe na etapa.' },
   { chave: 'so_plano_de_saude', oQueE: '«perdido» = Frio + PERDIDO «Plano de Saúde»; «nada» = não mexe na etapa.' },
   { chave: 'motivo_nao_interagiu', oQueE: 'nome EXATO do motivo de perda (Kommo e ⊘ Motivo do não agendamento).' },
@@ -165,7 +165,8 @@ export function lerParametros(j: Bruto): { config: ConfigDaUnidade; problemas: s
     horasNaoInteragiu: num('horas_nao_interagiu', 1, 720),
     diasNaoDeuContinuidade: num('dias_nao_deu_continuidade', 1, 90),
     horasEncerrado: num('horas_encerrado', 1, 720),
-    diasRetomarPadrao: num('dias_retomar_padrao', 1, 60),
+    // null é resposta válida («não retomar sem nada combinado»); chave AUSENTE continua sendo problema
+    diasRetomarPadrao: j.dias_retomar_padrao === null ? null : num('dias_retomar_padrao', 1, 60),
     maxDiasRetomar: num('max_dias_retomar', 7, 365),
     horaVarreduraFinal: hora,
     notaNoCartao: bool('nota_no_cartao'),

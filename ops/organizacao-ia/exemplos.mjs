@@ -63,7 +63,7 @@ export function formatar(r, i) {
   for (const m of r.plano?.mudancas ?? []) {
     if (m.tipo === 'campo') linhas.push(`- ${campoNome[m.campo] ?? m.campo}: ${m.antes ?? '(vazio)'} → **${m.depois}** — ${m.porque}${m.trecho ? `\n  - paciente: «${m.trecho}»` : ''}`);
     else {
-      const extra = [m.motivoDePerda && `motivo «${m.motivoDePerda}»`, m.motivoDaEspera && `motivo da espera «${m.motivoDaEspera}»`, m.retomarEm && `Retomar em ${m.retomarEm.split('-').reverse().join('/')} (${m.origemDaData === 'paciente' ? 'a data que o paciente deu' : 'padrão da unidade'})`].filter(Boolean).join(' · ');
+      const extra = [m.motivoDePerda && `motivo «${m.motivoDePerda}»`, m.motivoDaEspera && `motivo da espera «${m.motivoDaEspera}»`, m.retomarEm && `Retomar em ${m.retomarEm.split('-').reverse().join('/')} (${m.origemDaData === 'paciente' ? 'a data que o paciente deu' : 'padrão da unidade'})`, m.origemDaData === 'sem_data' && (m.dataRecusada ? 'sem «Retomar em» (a data do paciente está fora do prazo)' : 'sem «Retomar em» (não há data combinada)')].filter(Boolean).join(' · ');
       linhas.push(`- ETAPA: ${m.antes} → **${m.depois}**${m.soCampos ? ' (só completa os campos)' : ''}${extra ? ` · ${extra}` : ''} — ${m.porque}${m.trecho ? `\n  - paciente: «${m.trecho}»` : ''}`);
     }
   }

@@ -24,7 +24,7 @@ export function ajustesNoPreenchido(mudancas: readonly Mudanca[], meus: Partial<
     if (m.tipo === 'campo') {
       if (m.antes !== null && m.antes !== meus[m.campo]) linhas.push(`${NOME_DO_CAMPO[m.campo]}: ${m.antes} → ${m.depois}`);
     } else if (!m.soCampos && etapa !== 'ENTRADA') {
-      const detalhe = m.motivoDePerda ?? (m.retomarEm ? `retomar em ${m.retomarEm.split('-').reverse().join('/')}` : null);
+      const detalhe = m.motivoDePerda ?? (m.retomarEm ? `retomar em ${m.retomarEm.split('-').reverse().join('/')}` : m.dataRecusada ? 'data fora do prazo, sem «Retomar em»' : m.origemDaData === 'sem_data' ? 'sem data para retomar' : null);
       linhas.push(`Etapa: ${m.antes} → ${m.depois}${detalhe ? ` (${detalhe})` : ''}`);
     }
   }

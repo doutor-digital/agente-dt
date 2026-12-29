@@ -139,6 +139,11 @@ export interface Registro {
 export interface Diario {
   /** os registros mais recentes dos cartões (mais novo primeiro) */
   dosCartoes(unitId: string, leadIds: number[], desde: Date): Promise<Registro[]>;
+  /**
+   * Por cartão que o diário já viu em EM ESPERA (lido lá, ou levado para lá por esta automação): até que mensagem a conversa ia na
+   * última vez (epoch s). SEM limite de idade: a decisão de quem tirou o cartão de lá não vence em 30 dias.
+   */
+  vistosNaEspera(unitId: string, leadIds: number[]): Promise<Map<number, number>>;
   /** quantas chamadas à IA a unidade gastou no dia local */
   chamadasDeIaDesde(unitId: string, desde: Date): Promise<number>;
   /** a varredura final de hoje já rodou? */
@@ -173,6 +178,17 @@ export const diarioReal: Diario = {
       custoUsd: l.custoUsd === null ? null : Number(l.custoUsd),
       duracaoMs: l.duracaoMs,
     }));
+  },
+  async vistosNaEspera(unitId, leadIds) {
+    if (!leadIds.length) return new Map();
+    // `etapaDepois` só é gravada com a etapa aplicada no modo ligado; no seco é plano, não fato
+    const linhas = await prisma.organizacaoIaRegistro.findMany({
+      where: { unitId, kommoLeadId: { in: leadIds }, OR: [{ etapaAntes: { startsWith: 'EM ESPERA', mode: 'insensitive' } }, { modo: 'ligado', etapaDepois: 'EM ESPERA' }] },
+      orderBy: { criadoEm: 'desc' },
+      distinct: ['kommoLeadId'],
+      select: { kommoLeadId: true, ultimaMsgEm: true, criadoEm: true },
+    });
+    return new Map(linhas.map((l) => [l.kommoLeadId, Math.floor((l.ultimaMsgEm ?? l.criadoEm).getTime() / 1000)]));
   },
   async chamadasDeIaDesde(unitId, desde) {
     return prisma.organizacaoIaRegistro.count({ where: { unitId, criadoEm: { gte: desde }, modelo: { not: null } } });
@@ -348,6 +364,7 @@ export function cartaoParaOrganizar(o: {
   pausarIaFieldId: number | null;
   contaTemNoFollowUp: boolean;
   consultaNaFranquia: boolean | null;
+  vistoNaEsperaEm: number | null;
 }): CartaoParaOrganizar {
   const { lead, campos } = o;
   const { etapa, nome } = etapaDoCartao(lead, o.funis);
@@ -365,6 +382,9 @@ export function cartaoParaOrganizar(o: {
     cidade: valorTexto(lead, campos.cidade),
     temCampoCidade: campos.cidade !== null,
     retomarEmEpoch: epochDoCampo(lead, campos.retomarEm),
+    motivoDaEspera: valorTexto(lead, campos.motivoEspera),
+    vistoNaEsperaEm: o.vistoNaEsperaEm,
+    opcoesDoMotivoDaEspera: campos.motivoEspera?.enums?.map((e) => e.value) ?? [],
     ultimosMeus: ultimosMeus(o.registros),
     temConsultaMarcada: comConsultaFutura(lead, o.agoraEpoch),
     etiquetaQueSegura: etiqueta,
@@ -470,10 +490,11 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
   resumo.candidatos = ids.size;
   if (!ids.size) return resumo;
 
-  // 3) o diário dos candidatos (idempotência, anti-regravação e «quem mexeu depois de mim»): 30 dias de memória
+  // 3) o diário dos candidatos (idempotência, anti-regravação e «quem mexeu depois de mim»): 30 dias de memória; a EM ESPERA não vence
   const registros = await deps.diario.dosCartoes(unit.id, [...ids], new Date(agora.getTime() - 30 * 86_400_000));
   const porLead = new Map<number, Registro[]>();
   for (const r of registros) porLead.set(r.kommoLeadId, [...(porLead.get(r.kommoLeadId) ?? []), r]);
+  const vistosNaEspera = await deps.diario.vistosNaEspera(unit.id, [...ids]);
 
   // na rodada do dia, a mensagem mais recente primeiro. Na final, quem há mais tempo não é lido primeiro (nunca lido = 0): senão o
   // teto de leituras gasta sempre com os mesmos e o fim do estoque nunca é avaliado
@@ -609,7 +630,7 @@ export async function rodarUnidade(unit: Unit, rodada: Rodada, deps: DepsDaOrgan
       if (fatos.marcou === 'sim') consultaNaFranquia = await deps.consultaNaFranquia(unit, l);
 
       // 7) o plano
-      const cartao = cartaoParaOrganizar({ unit, lead: l, funis, campos, registros: meus, agoraEpoch, pausarIaFieldId, contaTemNoFollowUp: temNoFollowUp, consultaNaFranquia });
+      const cartao = cartaoParaOrganizar({ unit, lead: l, funis, campos, registros: meus, agoraEpoch, pausarIaFieldId, contaTemNoFollowUp: temNoFollowUp, consultaNaFranquia, vistoNaEsperaEm: vistosNaEspera.get(leadId) ?? null });
       const plano = montarPlano({ cartao, fatos, conversa: resumoConversa, cal: { hoje: dataLocalISO(agora, tz), agora: agoraEpoch, diasDaAgenda: unit.spineAgendaDays ?? [1, 2, 3, 4, 5] }, config });
       // anti-regravação: o campo que já gravei 2 vezes nas últimas 24 h não é gravado de novo. SUBIR para Quente não entra no teto:
       // barrar isso atrasava (ou perdia) o aviso de lead quente; descer e trocar de lado continuam contidos
@@ -839,22 +860,29 @@ export async function aplicarPlano(a: AplicarEntrada): Promise<{ feito: string[]
       if (etapa.alvo === 'ESPERA') {
         try {
           // o motivo que alguém já escolheu fica
-          if (campos.motivoEspera && etapa.motivoDaEspera && valorTexto(lead, campos.motivoEspera) === null) {
-            // a opção tem de existir na conta: sem ela o Kommo recusaria o PATCH inteiro. Move sem o motivo e diz que faltou (aplicou_parte)
-            if ((campos.motivoEspera.enums ?? []).some((e) => normalizar(e.value) === normalizar(etapa.motivoDaEspera as string))) extra.push({ chave: 'motivo_espera', item: itemDeCampo(campos.motivoEspera, '⊘ Motivo da espera', etapa.motivoDaEspera) });
-            else falhou.push(`motivo da espera: a opção «${etapa.motivoDaEspera}» não existe no campo desta conta (movi sem o motivo)`);
+          if (etapa.motivoDaEspera && valorTexto(lead, campos.motivoEspera) === null) {
+            // a opção tem de existir na conta: sem ela o Kommo recusaria o PATCH inteiro
+            const cabe = (campos.motivoEspera?.enums ?? []).some((e) => normalizar(e.value) === normalizar(etapa.motivoDaEspera as string));
+            if (cabe) extra.push({ chave: 'motivo_espera', item: itemDeCampo(campos.motivoEspera, '⊘ Motivo da espera', etapa.motivoDaEspera) });
+            // sem data E sem motivo a espera não diz nada a ninguém: o cartão não anda
+            else if (etapa.origemDaData === 'sem_data') throw new Error(`sem data para retomar e a opção «${etapa.motivoDaEspera}» do motivo da espera não existe nesta conta: não movi`);
+            // com data, move sem o motivo e diz que faltou (aplicou_parte)
+            else if (campos.motivoEspera) falhou.push(`motivo da espera: a opção «${etapa.motivoDaEspera}» não existe no campo desta conta (movi sem o motivo)`);
           }
-          if (!campos.retomarEm) throw new Error('a conta não tem o campo ◷ Retomar em');
-          extra.push({ chave: 'retomar_em', item: itemDeCampo(campos.retomarEm, '◷ Retomar em', Math.floor(Date.parse(`${etapa.retomarEm}T12:00:00Z`) / 1000)) });
+          // sem data combinada (`dias_retomar_padrao: null`) o cartão anda sem «Retomar em»
+          if (etapa.origemDaData !== 'sem_data') {
+            if (!campos.retomarEm) throw new Error('a conta não tem o campo ◷ Retomar em');
+            extra.push({ chave: 'retomar_em', item: itemDeCampo(campos.retomarEm, '◷ Retomar em', Math.floor(Date.parse(`${etapa.retomarEm}T12:00:00Z`) / 1000)) });
+          }
         } catch (err) {
-          // sem «Retomar em» a espera não tem retomada: não movo (a regra é «EM ESPERA com Retomar em»)
+          // o que a espera precisa (a data, ou o motivo quando não há data) não entra: não movo
           falhou.push(`etapa: ${String(err).slice(0, 160)}`);
           return finalizarCampos(kommo, lead.id, itens, feito, falhou);
         }
       }
       const todos = [...itens, ...extra];
       if (etapa.soCampos) {
-        await kommo.gravarCamposDoLead(lead.id, todos.map((x) => x.item));
+        if (todos.length) await kommo.gravarCamposDoLead(lead.id, todos.map((x) => x.item));
         feito.push(...todos.map((x) => x.chave));
       } else {
         const alvo = a.funis.idDe('COMERCIAL', etapa.alvo === 'ESPERA' ? ETAPA.ESPERA : etapa.alvo === 'NEGOCIACAO' ? ETAPA.NEGOCIACAO : ETAPA.CONFERIR);
@@ -893,10 +921,22 @@ export async function aplicarPlano(a: AplicarEntrada): Promise<{ feito: string[]
 
   // a nota curta (chave opcional, desligada até a Dra. Luana responder): nunca impede o resto
   if (a.config.notaNoCartao && feito.length) {
-    const texto = `IA organizou o cartão: ${plano.mudancas.filter((m) => feito.includes(m.tipo === 'campo' ? m.campo : 'etapa')).map((m) => (m.tipo === 'campo' ? `${nomeDoCampo(m.campo)} → ${m.depois}` : `etapa → ${m.depois}`)).join('; ')}.`;
+    // a etapa vem primeiro: a nota é cortada em TAMANHO_DA_NOTA e uma queixa longa não pode comer o aviso da espera sem data
+    const texto = `IA organizou o cartão: ${plano.mudancas.filter((m) => foiFeita(m, feito)).sort((x, y) => Number(y.tipo === 'etapa') - Number(x.tipo === 'etapa')).map((m) => (m.tipo === 'campo' ? `${nomeDoCampo(m.campo)} → ${m.depois}` : m.soCampos ? `EM ESPERA completada${m.retomarEm ? ` (retomar em ${m.retomarEm.split('-').reverse().join('/')})` : esperaSemData(m, feito)}` : `etapa → ${m.depois}${esperaSemData(m, feito)}`)).join('; ')}.`;
     await kommo.addLeadNote(lead.id, texto.slice(0, TAMANHO_DA_NOTA)).catch((err) => logger.warn({ err: String(err), unit: unit.slug, leadId: lead.id }, 'organizacao-ia: não consegui deixar a nota'));
   }
   return { feito, falhou };
+}
+
+/** A mudança entrou no cartão? `soCampos` não move a etapa: vale o motivo ou a data que ela gravou. */
+const foiFeita = (m: Mudanca, feito: readonly string[]): boolean =>
+  m.tipo === 'campo' ? feito.includes(m.campo) : m.soCampos ? feito.includes('motivo_espera') || feito.includes('retomar_em') : feito.includes('etapa');
+
+/** O que a nota diz da espera sem data (só cita o motivo que de fato entrou). */
+function esperaSemData(m: MudancaDeEtapa, feito: readonly string[]): string {
+  if (m.origemDaData !== 'sem_data') return '';
+  const porque = m.dataRecusada ? `data do paciente (${m.dataRecusada.split('-').reverse().join('/')}) fora do prazo` : 'sem data combinada';
+  return ` (${feito.includes('motivo_espera') ? `motivo da espera: ${m.motivoDaEspera}; ` : ''}${porque}, «Retomar em» não preenchido)`;
 }
 
 async function finalizarCampos(kommo: KommoDaOrganizacao, leadId: number, itens: Array<{ chave: string; item: ItemDoLote }>, feito: string[], falhou: string[]): Promise<{ feito: string[]; falhou: string[] }> {
