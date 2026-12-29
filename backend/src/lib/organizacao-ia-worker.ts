@@ -365,6 +365,7 @@ export function cartaoParaOrganizar(o: {
     cidade: valorTexto(lead, campos.cidade),
     temCampoCidade: campos.cidade !== null,
     retomarEmEpoch: epochDoCampo(lead, campos.retomarEm),
+    motivoDaEspera: valorTexto(lead, campos.motivoEspera),
     ultimosMeus: ultimosMeus(o.registros),
     temConsultaMarcada: comConsultaFutura(lead, o.agoraEpoch),
     etiquetaQueSegura: etiqueta,
@@ -844,17 +845,20 @@ export async function aplicarPlano(a: AplicarEntrada): Promise<{ feito: string[]
             if ((campos.motivoEspera.enums ?? []).some((e) => normalizar(e.value) === normalizar(etapa.motivoDaEspera as string))) extra.push({ chave: 'motivo_espera', item: itemDeCampo(campos.motivoEspera, '⊘ Motivo da espera', etapa.motivoDaEspera) });
             else falhou.push(`motivo da espera: a opção «${etapa.motivoDaEspera}» não existe no campo desta conta (movi sem o motivo)`);
           }
-          if (!campos.retomarEm) throw new Error('a conta não tem o campo ◷ Retomar em');
-          extra.push({ chave: 'retomar_em', item: itemDeCampo(campos.retomarEm, '◷ Retomar em', Math.floor(Date.parse(`${etapa.retomarEm}T12:00:00Z`) / 1000)) });
+          // sem data combinada (`dias_retomar_padrao: null`) o cartão anda sem «Retomar em»
+          if (etapa.origemDaData !== 'sem_data') {
+            if (!campos.retomarEm) throw new Error('a conta não tem o campo ◷ Retomar em');
+            extra.push({ chave: 'retomar_em', item: itemDeCampo(campos.retomarEm, '◷ Retomar em', Math.floor(Date.parse(`${etapa.retomarEm}T12:00:00Z`) / 1000)) });
+          }
         } catch (err) {
-          // sem «Retomar em» a espera não tem retomada: não movo (a regra é «EM ESPERA com Retomar em»)
+          // havia data a gravar e ela não entra: não movo (a espera com data não anda sem a data)
           falhou.push(`etapa: ${String(err).slice(0, 160)}`);
           return finalizarCampos(kommo, lead.id, itens, feito, falhou);
         }
       }
       const todos = [...itens, ...extra];
       if (etapa.soCampos) {
-        await kommo.gravarCamposDoLead(lead.id, todos.map((x) => x.item));
+        if (todos.length) await kommo.gravarCamposDoLead(lead.id, todos.map((x) => x.item));
         feito.push(...todos.map((x) => x.chave));
       } else {
         const alvo = a.funis.idDe('COMERCIAL', etapa.alvo === 'ESPERA' ? ETAPA.ESPERA : etapa.alvo === 'NEGOCIACAO' ? ETAPA.NEGOCIACAO : ETAPA.CONFERIR);
@@ -893,10 +897,17 @@ export async function aplicarPlano(a: AplicarEntrada): Promise<{ feito: string[]
 
   // a nota curta (chave opcional, desligada até a Dra. Luana responder): nunca impede o resto
   if (a.config.notaNoCartao && feito.length) {
-    const texto = `IA organizou o cartão: ${plano.mudancas.filter((m) => feito.includes(m.tipo === 'campo' ? m.campo : 'etapa')).map((m) => (m.tipo === 'campo' ? `${nomeDoCampo(m.campo)} → ${m.depois}` : `etapa → ${m.depois}`)).join('; ')}.`;
+    // a etapa vem primeiro: a nota é cortada em TAMANHO_DA_NOTA e uma queixa longa não pode comer o aviso da espera sem data
+    const texto = `IA organizou o cartão: ${plano.mudancas.filter((m) => feito.includes(m.tipo === 'campo' ? m.campo : 'etapa')).sort((x, y) => Number(y.tipo === 'etapa') - Number(x.tipo === 'etapa')).map((m) => (m.tipo === 'campo' ? `${nomeDoCampo(m.campo)} → ${m.depois}` : `etapa → ${m.depois}${esperaSemData(m, feito)}`)).join('; ')}.`;
     await kommo.addLeadNote(lead.id, texto.slice(0, TAMANHO_DA_NOTA)).catch((err) => logger.warn({ err: String(err), unit: unit.slug, leadId: lead.id }, 'organizacao-ia: não consegui deixar a nota'));
   }
   return { feito, falhou };
+}
+
+/** O que a nota diz da espera sem data (só cita o motivo que de fato entrou). */
+function esperaSemData(m: MudancaDeEtapa, feito: readonly string[]): string {
+  if (m.origemDaData !== 'sem_data') return '';
+  return ` (${feito.includes('motivo_espera') ? `motivo da espera: ${m.motivoDaEspera}; ` : ''}sem data combinada, «Retomar em» não preenchido)`;
 }
 
 async function finalizarCampos(kommo: KommoDaOrganizacao, leadId: number, itens: Array<{ chave: string; item: ItemDoLote }>, feito: string[], falhou: string[]): Promise<{ feito: string[]; falhou: string[] }> {

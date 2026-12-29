@@ -1,5 +1,5 @@
 {
-  "_leia_primeiro": "PARÂMETROS DA ORGANIZAÇÃO DO CARTÃO PELA IA (Salto e Tatuí). Os valores abaixo são as SUGESTÕES enviadas à Dra. Luana. Quando ela responder: troque só os valores, ponha \"parametros_confirmados\": true na unidade e rode `bash ops/organizacao-ia/carregar-parametros.sh` (mostra a tabela e o SQL; escrever em produção é do João). Enquanto \"parametros_confirmados\" for false a automação NÃO roda, nem em seco.",
+  "_leia_primeiro": "PARÂMETROS DA ORGANIZAÇÃO DO CARTÃO PELA IA (Salto e Tatuí). Os valores abaixo são as RESPOSTAS da Dra. Luana (PDF de 28/12/2026). Para mudar: troque só os valores e rode `bash ops/organizacao-ia/carregar-parametros.sh` (mostra a tabela e o SQL; escrever em produção é do João). Enquanto \"parametros_confirmados\" for false a automação NÃO roda, nem em seco.",
   "_o_que_cada_chave_e": {
     "parametros_confirmados": "true só depois que a Dra. Luana respondeu. Enquanto for false a automação NÃO roda (nem em seco).",
     "cidades": "cidades da região atendida (para o Quente). Lista vazia = ninguém é Quente.",
@@ -7,7 +7,7 @@
     "horas_nao_interagiu": "horas desde a última mensagem do paciente, sem ele dizer nada além do anúncio, para PERDIDO «Não interagiu».",
     "dias_nao_deu_continuidade": "dias parado, de quem conversou, para PERDIDO «Não deu continuidade».",
     "horas_encerrado": "horas de silêncio antes de fechar por «sem dinheiro» ou «só plano de saúde».",
-    "dias_retomar_padrao": "dias até «Retomar em» quando o paciente não deu data.",
+    "dias_retomar_padrao": "dias até «Retomar em» quando o paciente não deu data; null = não preenche «Retomar em»: vai para EM ESPERA só com o motivo.",
     "max_dias_retomar": "a data que o paciente der só vale até tantos dias; além disso usa o padrão.",
     "hora_varredura_final": "hora local «HH:MM» da varredura do fim do dia; null = fim da agenda + 30 min.",
     "nota_no_cartao": "true = deixa uma nota curta no cartão dizendo o que mudou.",
@@ -25,21 +25,35 @@
     "grupo_relatorio": "opcional: grupo da secretária (…@g.us) que recebe o relatório de ajustes; null = ninguém. Só envia com a chave «organizacao-ia-relatorio» ligada."
   },
   "doutor-hernia-salto": {
-    "parametros_confirmados": false,
+    "parametros_confirmados": true,
     "cidades": [
       "Salto",
-      "Itu",
       "Indaiatuba",
-      "Itupeva"
+      "Pirapora do Bom Jesus",
+      "Monte Mor",
+      "Elias Fausto",
+      "Porto Feliz",
+      "Cabreúva"
     ],
-    "dores_extras": [],
+    "dores_extras": [
+      "dor na coluna lombar (lombalgia)",
+      "dor na coluna cervical (cervicalgia)",
+      "dor na coluna torácica (dorsalgia)",
+      "dor no nervo ciático",
+      "dor irradiada para glúteos, pernas e pés",
+      "dor irradiada para ombros, braços e mãos, de origem cervical",
+      "formigamento e dormência associados à coluna",
+      "travamento de coluna",
+      "rigidez e limitação de movimento da coluna",
+      "dores recorrentes ou crônicas na coluna"
+    ],
     "horas_nao_interagiu": 24,
     "dias_nao_deu_continuidade": 3,
     "horas_encerrado": 24,
-    "dias_retomar_padrao": 7,
+    "dias_retomar_padrao": null,
     "max_dias_retomar": 180,
     "hora_varredura_final": null,
-    "nota_no_cartao": false,
+    "nota_no_cartao": true,
     "rebaixa_quente": false,
     "exige_resposta_da_clinica": true,
     "sem_dinheiro_voltando": "espera",
@@ -54,16 +68,31 @@
     "grupo_relatorio": "120363415681041746@g.us"
   },
   "doutor-hernia-tatui": {
-    "parametros_confirmados": false,
-    "cidades": [],
-    "dores_extras": [],
+    "parametros_confirmados": true,
+    "cidades": [
+      "Tatuí",
+      "Araçoiaba da Serra",
+      "Capela do Alto"
+    ],
+    "dores_extras": [
+      "dor na coluna lombar (lombalgia)",
+      "dor na coluna cervical (cervicalgia)",
+      "dor na coluna torácica (dorsalgia)",
+      "dor no nervo ciático",
+      "dor irradiada para glúteos, pernas e pés",
+      "dor irradiada para ombros, braços e mãos, de origem cervical",
+      "formigamento e dormência associados à coluna",
+      "travamento de coluna",
+      "rigidez e limitação de movimento da coluna",
+      "dores recorrentes ou crônicas na coluna"
+    ],
     "horas_nao_interagiu": 24,
     "dias_nao_deu_continuidade": 3,
     "horas_encerrado": 24,
-    "dias_retomar_padrao": 7,
+    "dias_retomar_padrao": null,
     "max_dias_retomar": 180,
     "hora_varredura_final": null,
-    "nota_no_cartao": false,
+    "nota_no_cartao": true,
     "rebaixa_quente": false,
     "exige_resposta_da_clinica": true,
     "sem_dinheiro_voltando": "espera",

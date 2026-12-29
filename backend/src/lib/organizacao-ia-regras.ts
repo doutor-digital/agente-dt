@@ -190,6 +190,8 @@ export interface CartaoParaOrganizar {
   temCampoCidade: boolean;
   /** ◷ Retomar em já preenchido (epoch s), ou null */
   retomarEmEpoch: number | null;
+  /** ⊘ Motivo da espera já preenchido, ou null/ausente */
+  motivoDaEspera?: string | null;
   /** o que ESTA automação gravou por último em cada campo (do registro): alguém mexer depois dela = respeitar */
   ultimosMeus: Partial<Record<CampoOrganizado, string>>;
   /** há consulta de pé no cartão (data futura e situação viva) */
@@ -308,9 +310,9 @@ export interface MudancaDeEtapa {
   motivoDePerda?: string;
   /** só ESPERA: opção do ⊘ Motivo da espera */
   motivoDaEspera?: string;
-  /** só ESPERA: AAAA-MM-DD */
+  /** só ESPERA: AAAA-MM-DD; ausente com `origemDaData: 'sem_data'` */
   retomarEm?: string;
-  origemDaData?: 'paciente' | 'padrao';
+  origemDaData?: 'paciente' | 'padrao' | 'sem_data';
   /** o cartão já está nesta etapa (EM ESPERA sem data): grava só os campos, não mexe na etapa */
   soCampos?: boolean;
 }
@@ -350,13 +352,14 @@ function diasEntre(de: string, ate: string): number {
   return Math.round((Date.parse(`${ate}T12:00:00Z`) - Date.parse(`${de}T12:00:00Z`)) / 86_400_000);
 }
 
-/** A data do «Retomar em»: a do paciente (futura e razoável) ou o padrão da unidade. */
-export function escolherRetomarEm(f: Pick<Fatos, 'dataParaVoltar'>, cal: Calendario, c: Pick<ConfigDaUnidade, 'diasRetomarPadrao' | 'maxDiasRetomar'>): { data: string; origem: 'paciente' | 'padrao' } {
+/** A data do «Retomar em»: a do paciente (futura e razoável) ou o padrão da unidade. null = nem uma nem outro: não se inventa data. */
+export function escolherRetomarEm(f: Pick<Fatos, 'dataParaVoltar'>, cal: Calendario, c: Pick<ConfigDaUnidade, 'diasRetomarPadrao' | 'maxDiasRetomar'>): { data: string; origem: 'paciente' | 'padrao' } | null {
   const d = f.dataParaVoltar;
   if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
     const n = diasEntre(cal.hoje, d);
     if (n >= 1 && n <= c.maxDiasRetomar) return { data: d, origem: 'paciente' };
   }
+  if (c.diasRetomarPadrao === null) return null;
   return { data: diaDeRetomar(cal.hoje, c.diasRetomarPadrao, cal.diasDaAgenda), origem: 'padrao' };
 }
 
@@ -475,7 +478,7 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
     }
     if ((fatos.situacao === 'volta_com_data' || fatos.situacao === 'vai_pensar') && fatos.dataParaVoltar) {
       const r = escolherRetomarEm(fatos, cal, config);
-      if (r.origem === 'paciente') return { tipo: 'etapa', antes: cartao.etapaNome, depois: 'EM ESPERA', alvo: 'ESPERA', porque: 'avaliou, não fechou e deu data para voltar', trecho: fatos.trechos.situacao, motivoDaEspera: config.motivosDaEspera.vaiDecidir, retomarEm: r.data, origemDaData: 'paciente' };
+      if (r?.origem === 'paciente') return { tipo: 'etapa', antes: cartao.etapaNome, depois: 'EM ESPERA', alvo: 'ESPERA', porque: 'avaliou, não fechou e deu data para voltar', trecho: fatos.trechos.situacao, motivoDaEspera: config.motivosDaEspera.vaiDecidir, retomarEm: r.data, origemDaData: 'paciente' };
     }
     return null;
   }
@@ -504,9 +507,12 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
     if (cartao.etapa === 'ESPERA' && cartao.retomarEmEpoch !== null) return null; // a espera já tem data: decisão de gente ou de outro robô
     if (cartao.etapa !== 'ESPERA' && cartao.retomarEmEpoch !== null) return nao('já existe «Retomar em»: alguém decidiu esperar');
     const r = escolherRetomarEm(fatos, cal, config);
+    // sem data a gravar e já em EM ESPERA com motivo: não sobra nada para completar
+    if (!r && cartao.etapa === 'ESPERA' && !VAZIO(cartao.motivoDaEspera)) return null;
+    const semData = fatos.dataParaVoltar ? `a data que o paciente deu (${fatos.dataParaVoltar}) está fora do prazo aceito` : 'sem data combinada';
     return {
-      tipo: 'etapa', antes: cartao.etapaNome, depois: 'EM ESPERA', alvo: 'ESPERA', porque: esp.porque, trecho: fatos.trechos.situacao,
-      motivoDaEspera: esp.motivo, retomarEm: r.data, origemDaData: r.origem, ...(cartao.etapa === 'ESPERA' ? { soCampos: true } : {}),
+      tipo: 'etapa', antes: cartao.etapaNome, depois: 'EM ESPERA', alvo: 'ESPERA', porque: r ? esp.porque : `${esp.porque}; ${semData}: não preencho «Retomar em»`, trecho: fatos.trechos.situacao,
+      motivoDaEspera: esp.motivo, ...(r ? { retomarEm: r.data, origemDaData: r.origem } : { origemDaData: 'sem_data' as const }), ...(cartao.etapa === 'ESPERA' ? { soCampos: true } : {}),
     };
   }
 

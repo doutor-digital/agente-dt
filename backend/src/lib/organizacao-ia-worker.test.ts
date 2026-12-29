@@ -325,6 +325,49 @@ test('LIGADO: «vou pensar» → etapa EM ESPERA com «Retomar em» e motivo, tu
   assert.equal(m.registros[0].etapaDepois, 'EM ESPERA');
 });
 
+const semPadrao = () => unidade('doutor-hernia-salto', { pipelineIntents: { organizacao_ia: { dias_retomar_padrao: null, nota_no_cartao: true } } as never });
+const VOU_PENSAR = 'Tenho dor na lombar. Vou pensar e falo com minha esposa';
+const poeQuemVaiPensar = (extra: Partial<FatosBrutos> = {}, cartao: Parameters<typeof lead>[1] = {}) =>
+  poeLead(3, [fala('PACIENTE', AD, hora(6)), fala('SOFIA', 'Bom dia!', hora(6) + 60), fala('PACIENTE', VOU_PENSAR, hora(5))], { dor_tratada: 'sim', trecho_dor: VOU_PENSAR, situacao: 'vai_pensar', trecho_situacao: VOU_PENSAR, ...extra }, cartao);
+
+test('LIGADO sem data e `dias_retomar_padrao: null`: EM ESPERA com o motivo, SEM «Retomar em», e a nota diz isso; a rodada seguinte não regrava', async () => {
+  m.estado = 'ligado';
+  poeQuemVaiPensar();
+  await rodarUnidade(semPadrao(), 'durante', deps());
+  const mover = m.escritas.find((e) => e.startsWith('mover 3 3'));
+  assert.ok(mover, `moveu para EM ESPERA: ${m.escritas.join(' | ')}`);
+  const campos = JSON.parse(mover!.replace(/^mover 3 3 /, '')) as Array<{ field_id: number; values: Array<Record<string, unknown>> }>;
+  assert.equal(campos.find((c) => c.field_id === 5)?.values[0].enum_id, 50);
+  assert.equal(campos.some((c) => c.field_id === 6), false, 'nada no «Retomar em»');
+  assert.match(m.escritas.find((e) => e.startsWith('nota')) ?? '', /etapa → EM ESPERA \(motivo da espera: Vai decidir; sem data combinada, «Retomar em» não preenchido\)/);
+  assert.equal(m.registros[0].resultado, 'aplicou');
+  const antes = m.escritas.length;
+  m.leads.set(3, lead(3, { status_id: ST.ESPERA, campos: { 1: 'Morno', 3: 'Lombar', 5: 'Vai decidir' } }));
+  await rodarUnidade(semPadrao(), 'durante', deps());
+  assert.equal(m.escritas.length, antes, 'já está em EM ESPERA com o motivo: nada a gravar');
+});
+
+test('SECO sem data e padrão null: o registro diz que vai sem «Retomar em»', async () => {
+  m.estado = 'seco';
+  poeQuemVaiPensar();
+  await rodarUnidade(semPadrao(), 'durante', deps());
+  assert.deepEqual(m.escritas, []);
+  const e = m.registros[0].plano?.mudancas.find((x) => x.tipo === 'etapa');
+  assert.ok(e && e.tipo === 'etapa');
+  assert.equal(e.retomarEm, undefined);
+  assert.equal(e.origemDaData, 'sem_data');
+  assert.match(e.porque, /não preencho «Retomar em»/);
+});
+
+test('LIGADO padrão null e o paciente DEU data: grava «Retomar em» como antes', async () => {
+  m.estado = 'ligado';
+  poeQuemVaiPensar({ situacao: 'volta_com_data', data_para_voltar: '2027-01-04' });
+  await rodarUnidade(semPadrao(), 'durante', deps());
+  const mover = m.escritas.find((e) => e.startsWith('mover 3 3'))!;
+  const campos = JSON.parse(mover.replace(/^mover 3 3 /, '')) as Array<{ field_id: number; values: Array<Record<string, unknown>> }>;
+  assert.equal(campos.find((c) => c.field_id === 6)?.values[0].value, Math.floor(Date.parse('2027-01-04T12:00:00Z') / 1000));
+});
+
 test('LIGADO: PERDIDO «Não interagiu» passa pelo fecho do parados com NO_FOLLOW_UP obrigatório; a temperatura (Frio) só é gravada DEPOIS do fecho', async () => {
   m.estado = 'ligado';
   poeLead(2, [fala('PACIENTE', AD, hora(30)), fala('SOFIA', 'Bom dia! Com quem eu falo?', hora(30) + 60)], {}, {}, hora(30));
