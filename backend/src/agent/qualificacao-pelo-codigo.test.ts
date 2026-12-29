@@ -26,6 +26,7 @@ const sinais = (m: Partial<Sinais> = {}): Sinais => ({
   regraDeQualificacao: 'registra_qualificacao',
   regrasDeQueixa: new Set(['registra_queixa']),
   etiquetas: [],
+  optOutNoCartao: false,
   statusId: 1,
   ...m,
 });
@@ -45,6 +46,7 @@ test('com a prova da régua (marcou ou aceitou horário) é Quente', () => {
 test('quem só perguntou e desistiu, ou mandou uma fala só, fica sem valor', () => {
   assert.equal(valor({ falas: ['queria saber se atendem Unimed', 'então não quero, obrigado'] }), null);
   assert.equal(valor({ falas: ['Olá, tenho dor na lombar'] }), null);
+  assert.equal(valor({ falas: ['Olá! Tenho interesse no tratamento de hérnia de disco', 'não, obrigado'] }), null, 'texto do anúncio não é queixa');
 });
 
 test('a queixa registrada ou a agenda consultada valem quando o texto não a mostra', () => {
@@ -61,6 +63,7 @@ test('vetos: não perturbar (cartão ou turno), não paciente, outra região, ca
     assert.equal(valor({ regua, chamadas: [{ name: 'aplicar_tag', args: { tags: ['NAO_PERTURBAR'] } }] }), null);
     assert.equal(valor({ regua, chamadas: [{ name: 'marcar_nao_paciente' }] }), null);
     assert.equal(valor({ regua, statusId: 143 }), null);
+    assert.equal(valor({ regua, optOutNoCartao: true }), null);
   }
   assert.equal(valor({ regua: { quente: false, porque: 'fora da região: motivo registrado: outra cidade' } }), null);
 });
@@ -88,8 +91,9 @@ const rule = {
 } as unknown as LeadFieldRule;
 const unit = { id: 'u1', slug: 'doutor-hernia-araguaina' } as Unit;
 (prisma.executionTrace as unknown as { findMany: unknown }).findMany = async () => [];
-let marcaDoCodigo = false;
-(prisma.executionStep as unknown as { findFirst: unknown }).findFirst = async () => (marcaDoCodigo ? { id: 'p' } : null);
+let marcas: string[] = [];
+(prisma.executionStep as unknown as { findFirst: unknown }).findFirst = async (q: { where: { title: { startsWith: string } } }) =>
+  marcas.some((m) => m.startsWith(q.where.title.startsWith)) ? { id: 'p' } : null;
 let cartao = '';
 let gravado: unknown[] = [];
 let passos: string[] = [];
@@ -107,7 +111,7 @@ beforeEach(() => {
   cartao = '';
   gravado = [];
   passos = [];
-  marcaDoCodigo = false;
+  marcas = [];
 });
 
 test('cartão vazio: grava Morno uma vez e deixa a marca no histórico', async () => {
@@ -127,4 +131,13 @@ test('cartão preenchido por outro: nada é gravado', async () => {
 test('Kommo fora do ar: não lança e não grava', async () => {
   await qualificarPeloCodigo({ unit, leadId: 1, kommo: { getLead: async () => Promise.reject(new Error('fora')) } as never, recorder, tz: 'America/Araguaina', regras: [rule], mensagens: [] });
   assert.deepEqual(gravado, []);
+});
+
+test('o Morno do código sobe uma vez só: depois disso, o Morno que a equipe puser fica', async () => {
+  const { mornoDoCodigoPodeSubir } = await import('../lib/marca-da-qualificacao.js');
+  assert.equal(await mornoDoCodigoPodeSubir('u1', 1), false);
+  marcas = [`${PASSO_PELO_CODIGO}: Morno (x)`];
+  assert.equal(await mornoDoCodigoPodeSubir('u1', 1), true);
+  marcas.push(`${PASSO_PELO_CODIGO}: Quente (y)`);
+  assert.equal(await mornoDoCodigoPodeSubir('u1', 1), false);
 });

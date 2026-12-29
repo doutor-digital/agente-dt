@@ -14,12 +14,13 @@ import type { LeadFieldRule, Unit } from '@prisma/client';
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import type { KommoClient, KommoLead } from '../services/kommo.service.js';
 import { logger } from '../lib/logger.js';
+import { pediuParaNaoReceberNoCartao } from '../lib/etiquetas-auto.js';
+import { mornoDoCodigoPodeSubir, PASSO_PELO_CODIGO } from '../lib/marca-da-qualificacao.js';
 import { pediuParaNaoReceber } from '../lib/nao-contatar.js';
-import { prisma } from '../lib/prisma.js';
 import { ehCampoQueixa, ehCampoRegiao } from '../lib/regiao-dor.js';
 import { avaliarLead } from '../lib/regua-quente-leitura.js';
 import type { VereditoDaRegua } from '../lib/regua-quente.js';
-import { comPrazo } from '../lib/segurada-nao-some.js';
+import { comPrazo, type SinalDePrazo } from '../lib/segurada-nao-some.js';
 import { coergirValor } from './captura-unificada.js';
 import { ehRegraDeQualificacao } from './carimbos-do-agendamento.js';
 import { temQueixaClinica } from './rajada.js';
@@ -27,9 +28,10 @@ import { falasDoHistorico } from './repeticao.js';
 import { gravarCampoDaRegra } from './tools.js';
 import type { TraceRecorder } from './trace-recorder.js';
 
-/** Começa por 🧾 para aparecer no passo a passo do simulador (e da bateria). */
-export const PASSO_PELO_CODIGO = '🧾 Qualificação pelo código';
+export { PASSO_PELO_CODIGO };
 const MIN_FALAS = 2;
+/** A resposta ao paciente espera por isto: passou daqui, sai sem gravar. */
+const PRAZO_MS = 5_000;
 
 export interface Chamada {
   name: string;
@@ -50,6 +52,8 @@ export interface SinaisDoTurno {
   regraDeQualificacao: string;
   regrasDeQueixa: ReadonlySet<string>;
   etiquetas: string[];
+  /** Etiqueta de não perturbar/opt-out OU o campo «Opt-out WhatsApp» do cartão. */
+  optOutNoCartao: boolean;
   statusId: number;
 }
 
@@ -69,7 +73,7 @@ const etiquetasDaChamada = (c: Chamada): string[] => {
 export function decidirPeloCodigo(s: SinaisDoTurno): Gravar | null {
   if (s.statusId === 142 || s.statusId === 143) return null;
   if (s.chamadas.some((c) => c.name === 'marcar_nao_paciente')) return null;
-  if (pediuParaNaoReceber([...s.etiquetas, ...s.chamadas.flatMap(etiquetasDaChamada)])) return null;
+  if (s.optOutNoCartao || pediuParaNaoReceber([...s.etiquetas, ...s.chamadas.flatMap(etiquetasDaChamada)])) return null;
   if (!s.regua.quente && s.regua.porque.startsWith('fora da região')) return null;
   if (s.atual.trim()) {
     return s.mornoDoCodigo && s.regua.quente && /^\s*morno/i.test(s.atual) ? { valor: 'Quente', porque: s.regua.porque } : null;
@@ -78,7 +82,8 @@ export function decidirPeloCodigo(s: SinaisDoTurno): Gravar | null {
   if (s.doTurno.some((c) => gravaUmDe(c, new Set([s.regraDeQualificacao])))) return null;
   if (s.regua.quente) return { valor: 'Quente', porque: s.regua.porque };
   if (s.falas.length < MIN_FALAS) return null;
-  if (s.falas.some(temQueixaClinica) || s.chamadas.some((c) => gravaUmDe(c, s.regrasDeQueixa))) return { valor: 'Morno', porque: 'conversou e contou a queixa' };
+  // a 1ª fala costuma ser o texto pronto do anúncio («Tenho interesse no tratamento de hérnia»): não é queixa dele
+  if (s.falas.slice(1).some(temQueixaClinica) || s.chamadas.some((c) => gravaUmDe(c, s.regrasDeQueixa))) return { valor: 'Morno', porque: 'conversou e contou a queixa' };
   if (s.chamadas.some((c) => c.name === 'consultar_horarios')) return { valor: 'Morno', porque: 'conversou e a agenda foi consultada' };
   return null;
 }
@@ -95,7 +100,7 @@ export interface PedidoDeQualificacao {
 
 const chamadasDe = (mensagens: BaseMessage[]): Chamada[] => mensagens.flatMap((m) => (AIMessage.isInstance(m) ? (m.tool_calls ?? []) : []));
 
-async function qualificar(p: PedidoDeQualificacao): Promise<void> {
+async function qualificar(p: PedidoDeQualificacao, prazo: SinalDePrazo): Promise<void> {
   const rule = p.regras.find((r) => ehRegraDeQualificacao(r.kommoFieldName));
   if (!rule || p.leadId <= 0) return;
   const lead: KommoLead = await p.kommo.getLead(p.leadId);
@@ -103,10 +108,7 @@ async function qualificar(p: PedidoDeQualificacao): Promise<void> {
   let mornoDoCodigo = false;
   if (atual.trim()) {
     if (!/^\s*morno/i.test(atual)) return;
-    mornoDoCodigo = !!(await prisma.executionStep.findFirst({
-      where: { title: { startsWith: `${PASSO_PELO_CODIGO}: Morno` }, trace: { unitId: p.unit.id, leadId: String(p.leadId) } },
-      select: { id: true },
-    }));
+    mornoDoCodigo = await mornoDoCodigoPodeSubir(p.unit.id, p.leadId);
     if (!mornoDoCodigo) return;
   }
   // histórico ilegível: sem saber da região nem da prova, não grava (o próximo turno tenta de novo)
@@ -125,11 +127,13 @@ async function qualificar(p: PedidoDeQualificacao): Promise<void> {
     regraDeQualificacao: rule.toolName,
     regrasDeQueixa: new Set(p.regras.filter((r) => ehCampoQueixa(r.kommoFieldName) || ehCampoRegiao(r.kommoFieldName)).map((r) => r.toolName)),
     etiquetas: (lead._embedded?.tags ?? []).map((t) => t.name),
+    optOutNoCartao: pediuParaNaoReceberNoCartao(lead),
     statusId: lead.status_id,
   });
   if (!decisao) return;
   const valor = coergirValor(rule, decisao.valor);
-  if (!valor.ok) return;
+  // estourou o prazo: o turno já seguiu e o cartão pode ter mudado
+  if (!valor.ok || prazo.expirou) return;
   const resultado = await gravarCampoDaRegra({ rule: { ...rule, updatesLeadTitle: false }, kommo: p.kommo, recorder: p.recorder, tz: p.tz, leadId: p.leadId, value: valor.valor, unit: p.unit });
   if (!resultado.startsWith('OK')) return;
   await p.recorder.step({ kind: 'THINKING', title: `${PASSO_PELO_CODIGO}: ${decisao.valor} (${decisao.porque})`, payload: { leadId: p.leadId } });
@@ -137,11 +141,11 @@ async function qualificar(p: PedidoDeQualificacao): Promise<void> {
 
 /** Nunca lança e não segura o turno além do prazo. */
 export async function qualificarPeloCodigo(p: PedidoDeQualificacao): Promise<void> {
-  await comPrazo(async () => {
+  await comPrazo(async (prazo) => {
     try {
-      await qualificar(p);
+      await qualificar(p, prazo);
     } catch (err) {
       logger.warn({ err: String(err), leadId: p.leadId, unit: p.unit.slug }, 'qualificação pelo código falhou');
     }
-  });
+  }, PRAZO_MS);
 }
