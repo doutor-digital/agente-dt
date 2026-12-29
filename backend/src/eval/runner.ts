@@ -4,6 +4,7 @@ import type { Unit } from '@prisma/client';
 import { getActiveConfig } from '../agent/config.js';
 import { aplicarGuardrail } from '../agent/guardrail.js';
 import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaConsulta } from '../agent/prompt-composer.js';
+import { fixarLeadDaConversa } from '../agent/graph.js';
 import { sistemaDoAtendimentoAnthropic } from '../lib/system-com-cache.js';
 import { decidirTrava, turnoDoComprovante } from '../agent/confirmacao-so-com-crm.js';
 import { buildTools } from '../agent/tools.js';
@@ -15,6 +16,7 @@ import { createChatModel, servicoDaUso } from '../services/openai.service.js';
 import type { Caso } from './banco.js';
 import { conferir, type Falha, type FerramentaChamada, type OutraUnidade } from './checks.js';
 import { cortarAberturaMetanarrativa } from '../services/vazamento.js';
+import { mascararArgumentos } from './mascarar-argumentos.js';
 import { preClassificar, type Classificar } from './classificador-marcacao.js';
 import { custoComCacheEmUsd } from './simulacao/custo.js';
 import { invocarComoAProducao, terminouMuda } from './volta-completa.js';
@@ -45,6 +47,8 @@ export interface ResultadoDoCaso {
   falhas: Falha[];
   texto: string;
   ferramentas: string[];
+  /** As mesmas chamadas com os argumentos (mascarados: `mascarar-argumentos.ts`). Só para o arquivo de resultado — nunca log nem Telegram. */
+  chamadas: FerramentaChamada[];
   /** O guardrail agiu? Já é sinal de erro, mesmo quando as conferências passam. */
   guardrailAgiu: boolean;
   /** O que o modelo escreveu ANTES do guardrail — sem isto não dá para saber se o erro é do modelo ou da reescrita. */
@@ -67,6 +71,9 @@ export interface UsoDoCaso {
   cacheEscrita: number;
   usd: number;
 }
+
+/** Número de lead só para o schema das ferramentas ficar como o do atendimento. Não existe cartão com ele. */
+const LEAD_DO_TESTE = 1;
 
 export const recorderSilencioso = {
   traceId: 'eval',
@@ -217,6 +224,7 @@ export async function rodarCaso(
     unidade: caso.unidade,
     texto: '',
     ferramentas: [] as string[],
+    chamadas: [] as FerramentaChamada[],
     guardrailAgiu: false,
     textoAntesDoGuardrail: '',
     gatilhosDoGuardrail: [] as string[],
@@ -277,7 +285,14 @@ export async function rodarCaso(
       leadFieldRules: regrasDeCampo,
       unit,
     });
-    const tools = todas.filter((t) => configPorNome.get(t.name)?.enabled ?? true);
+    // Como no atendimento (graph.ts): o lead da conversa é do código e sai do schema. Sem isto o modelo pedia «o ID do lead» ao paciente, coisa que
+    // em produção não acontece. O número é falso e nada é executado.
+    const tools = fixarLeadDaConversa(
+      todas.filter((t) => configPorNome.get(t.name)?.enabled ?? true),
+      LEAD_DO_TESTE,
+      recorderSilencioso,
+      unit,
+    );
 
     const mensagens: BaseMessage[] = [
       system,
@@ -364,6 +379,7 @@ export async function rodarCaso(
       ...base,
       texto: g.text,
       ferramentas: ferramentas.map((f) => (f.recusada ? `${f.nome} (recusada pela trava)` : f.nome)),
+      chamadas: ferramentas.map((f) => ({ ...f, args: mascararArgumentos(f.args) as Record<string, unknown> })),
       guardrailAgiu: g.rewritten,
       textoAntesDoGuardrail: bruto,
       gatilhosDoGuardrail: g.triggered,

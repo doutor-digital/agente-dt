@@ -26,6 +26,8 @@ export interface MetadadosDaSofia {
   unidade: string;
   falhas: Falha[];
   ferramentas: string[];
+  /** com os argumentos mascarados; não imprimir em log nem no Telegram */
+  chamadas?: Array<{ nome: string; args?: Record<string, unknown>; recusada?: boolean }>;
   guardrailAgiu: boolean;
   /** O texto do modelo antes da reescrita do guardrail (só interessa quando ele agiu). */
   textoAntesDoGuardrail?: string;

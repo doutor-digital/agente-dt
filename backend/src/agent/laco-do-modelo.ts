@@ -10,6 +10,7 @@ import type { DynamicStructuredTool } from '@langchain/core/tools';
 import { logger } from '../lib/logger.js';
 import { passoDaRespostaPronta, type TravaDaResposta } from '../lib/chatwoot-trava-horario.js';
 import { textoDe } from './nome-na-resposta.js';
+import { semFalaNaoEnviada } from './fala-nao-enviada.js';
 
 export interface PedidoDoLaco {
   /** o histórico da conversa; o laço o aumenta (respostas do modelo e resultados de ferramenta) */
@@ -39,7 +40,8 @@ export async function rodarLacoDoModelo(p: PedidoDoLaco): Promise<ResultadoDoLac
   let voltas = 0;
   for (let i = 0; i < p.maxVoltas; i++) {
     const inicio = performance.now();
-    const ai = await p.invocar(p.historico);
+    // o texto escrito junto de uma ferramenta não sai (só a resposta final sai): o modelo não pode achar que já falou
+    const ai = await p.invocar(semFalaNaoEnviada(p.historico));
     const ms = Math.round(performance.now() - inicio);
     voltas++;
     p.aoVoltaDoModelo?.(ai, i, ms);
