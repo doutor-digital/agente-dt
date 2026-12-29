@@ -95,7 +95,7 @@ export const CHAVES_DOS_PARAMETROS: ReadonlyArray<{ chave: string; oQueE: string
   { chave: 'dias_nao_deu_continuidade', oQueE: 'dias parado, de quem conversou, para PERDIDO «Não deu continuidade».' },
   { chave: 'horas_encerrado', oQueE: 'horas de silêncio antes de fechar por «sem dinheiro» ou «só plano de saúde».' },
   { chave: 'dias_retomar_padrao', oQueE: 'dias até «Retomar em» quando o paciente não deu data; null = não preenche (vai para EM ESPERA só com o motivo).' },
-  { chave: 'max_dias_retomar', oQueE: 'a data que o paciente der só vale até tantos dias; além disso usa o padrão.' },
+  { chave: 'max_dias_retomar', oQueE: 'a data que o paciente der só vale até tantos dias; além disso usa o padrão (padrão null = fica sem «Retomar em»).' },
   { chave: 'hora_varredura_final', oQueE: 'hora local «HH:MM» da varredura do fim do dia; null = fim da agenda + 30 min.' },
   { chave: 'nota_no_cartao', oQueE: 'true = deixa uma nota curta no cartão dizendo o que mudou.' },
   { chave: 'rebaixa_quente', oQueE: 'true = pode baixar um «Quente» que a conversa não sustenta (false = nunca rebaixa).' },

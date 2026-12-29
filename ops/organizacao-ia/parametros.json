@@ -8,7 +8,7 @@
     "dias_nao_deu_continuidade": "dias parado, de quem conversou, para PERDIDO «Não deu continuidade».",
     "horas_encerrado": "horas de silêncio antes de fechar por «sem dinheiro» ou «só plano de saúde».",
     "dias_retomar_padrao": "dias até «Retomar em» quando o paciente não deu data; null = não preenche «Retomar em»: vai para EM ESPERA só com o motivo.",
-    "max_dias_retomar": "a data que o paciente der só vale até tantos dias; além disso usa o padrão.",
+    "max_dias_retomar": "a data que o paciente der só vale até tantos dias; além disso usa o padrão (padrão null = fica sem «Retomar em»).",
     "hora_varredura_final": "hora local «HH:MM» da varredura do fim do dia; null = fim da agenda + 30 min.",
     "nota_no_cartao": "true = deixa uma nota curta no cartão dizendo o que mudou.",
     "rebaixa_quente": "true = pode baixar um «Quente» que a conversa não sustenta (false = nunca rebaixa).",
