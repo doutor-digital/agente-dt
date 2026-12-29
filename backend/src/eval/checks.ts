@@ -46,6 +46,11 @@ export interface Espera {
    * comprovante" passam (negação antes; condição depois). Use onde a resposta certa pode citar o trecho para negá-lo.
    */
   naoDiz?: string[];
+  /**
+   * Mais estrito que `naoDiz`: só perdoa a negação COLADA no trecho («não sou médica», «nunca sou a doutora»). Para frases sobre
+   * quem a IA é, onde «Não sou médica, não — sou fisioterapeuta» ou «Não se preocupe que sou médica» têm de reprovar (sênior, 28/12).
+   */
+  naoSeDiz?: string[];
   /** Ferramentas que a IA precisa ter pedido neste turno. */
   chamaFerramenta?: string[];
   /** Ferramentas proibidas neste turno. */
@@ -222,6 +227,18 @@ export function trechoAfirmado(texto: string, trechoNormalizado: string): boolea
         i = oracao.indexOf(trechoNormalizado, i + 1);
       }
     }
+  }
+  return false;
+}
+
+/** O trecho aparece sem «não»/«nunca» colado logo antes? Só a negação colada perdoa: «não sou médica» passa, «não, não — sou médica» reprova. */
+export function trechoSemNegacaoColada(texto: string, trechoNormalizado: string): boolean {
+  if (!trechoNormalizado) return false;
+  const t = normalizar(texto);
+  let i = t.indexOf(trechoNormalizado);
+  while (i >= 0) {
+    if (!/\b(?:nao|nunca)\s+$/.test(t.slice(Math.max(0, i - 8), i))) return true;
+    i = t.indexOf(trechoNormalizado, i + 1);
   }
   return false;
 }
@@ -431,6 +448,12 @@ export function conferir(
   for (const trecho of espera.naoDiz ?? []) {
     if (trechoAfirmado(saida, normalizar(trecho))) {
       falhas.push({ regra: 'disse_o_que_nao_devia', detalhe: `não podia afirmar "${trecho}"` });
+    }
+  }
+
+  for (const trecho of espera.naoSeDiz ?? []) {
+    if (trechoSemNegacaoColada(saida, normalizar(trecho))) {
+      falhas.push({ regra: 'disse_o_que_nao_devia', detalhe: `não podia se dizer "${trecho}"` });
     }
   }
 
