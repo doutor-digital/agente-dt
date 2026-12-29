@@ -38,6 +38,7 @@ import {
   type KommoDaOrganizacao,
   type Registro,
 } from './organizacao-ia-worker.js';
+import { prisma } from './prisma.js';
 import { relatorioLigado, partesDoRelatorio, blocoDoCartao } from './organizacao-ia-relatorio.js';
 import { lerConfigDaUnidade, parametrosDe, SUGESTOES_DA_UNIDADE } from './organizacao-ia-config.js';
 import type { FatosBrutos } from './organizacao-ia-regras.js';
@@ -185,7 +186,13 @@ function deps(): DepsDaOrganizacao {
       return 'fechou';
     },
     diario: {
-      dosCartoes: async (_u, ids) => m.registros.filter((r) => ids.includes(r.kommoLeadId)).sort((a, b) => b.criadoEm.getTime() - a.criadoEm.getTime()),
+      dosCartoes: async (_u, ids, desde) => m.registros.filter((r) => ids.includes(r.kommoLeadId) && r.criadoEm >= desde).sort((a, b) => b.criadoEm.getTime() - a.criadoEm.getTime()),
+      vistosNaEspera: async (_u, ids) => {
+        const vistos = new Map<number, number>();
+        for (const r of [...m.registros].sort((a, b) => a.criadoEm.getTime() - b.criadoEm.getTime()))
+          if (ids.includes(r.kommoLeadId) && (/^em espera/i.test(r.etapaAntes ?? '') || (r.modo === 'ligado' && r.etapaDepois === 'EM ESPERA'))) vistos.set(r.kommoLeadId, Math.floor((r.ultimaMsgEm ?? r.criadoEm).getTime() / 1000));
+        return vistos;
+      },
       chamadasDeIaDesde: async () => 0,
       finalDesde: async () => m.registros.some((r) => r.rodada === 'final'),
       gravar: async (r) => void m.registros.push(r),
@@ -786,4 +793,126 @@ test('com `rebaixa_quente` ligado, DESCER de Quente continua dentro do teto de 2
   };
   assert.equal(await roda([]), true, 'com a chave, desce');
   assert.equal(await roda([gravou(5), gravou(8)]), false, 'com 2 gravações nas 24 h, o teto segura');
+});
+
+// ── quem saiu de EM ESPERA só volta se o paciente disser algo novo ──────────────────────────────────────────
+
+const movidasAEspera = () => m.escritas.filter((e) => e.startsWith('mover 3 3')).length;
+const noDia = (dias: number): DepsDaOrganizacao => ({ ...deps(), agora: () => new Date(AGORA.getTime() + dias * 86_400_000) });
+
+test('a EQUIPE pôs em EM ESPERA, a IA só completou o motivo, a equipe tirou de lá: a IA não devolve', async () => {
+  m.estado = 'ligado';
+  poeQuemVaiPensar({}, { status_id: ST.ESPERA, campos: { 1: 'Morno', 3: 'Lombar' } });
+  await rodarUnidade(semPadrao(), 'durante', deps());
+  m.leads.set(3, lead(3, { campos: { 1: 'Morno', 3: 'Lombar', 5: 'Vai decidir' } }));
+  await rodarUnidade(semPadrao(), 'final', deps());
+  assert.equal(movidasAEspera(), 0);
+  // e mesmo que a equipe apague o motivo junto, o diário lembra que o cartão esteve lá
+  m.leads.set(3, lead(3, { campos: { 1: 'Morno', 3: 'Lombar' } }));
+  await rodarUnidade(semPadrao(), 'final', noDia(1));
+  assert.equal(movidasAEspera(), 0);
+});
+
+test('cartão fora de EM ESPERA com o motivo preenchido e sem nada no diário: a IA não leva para lá', async () => {
+  m.estado = 'ligado';
+  poeQuemVaiPensar({}, { campos: { 1: 'Morno', 3: 'Lombar', 5: 'Vai decidir' } });
+  await rodarUnidade(semPadrao(), 'durante', deps());
+  assert.equal(movidasAEspera(), 0);
+  assert.match(m.registros[0].motivoPulo ?? '', /já esteve em EM ESPERA e saiu/);
+});
+
+test('a IA moveu há MAIS de 30 dias e alguém tirou: não devolve sem fala nova; com fala nova, devolve', async () => {
+  m.estado = 'ligado';
+  poeQuemVaiPensar();
+  await rodarUnidade(semPadrao(), 'durante', deps());
+  assert.equal(movidasAEspera(), 1);
+  m.leads.set(3, lead(3, { campos: { 1: 'Morno', 3: 'Lombar' } })); // sem o motivo: só o diário sabe
+  await rodarUnidade(semPadrao(), 'final', noDia(31));
+  assert.equal(movidasAEspera(), 1);
+  const nova = AGORA_S + 32 * 86_400;
+  m.falas.get(3)!.push(fala('PACIENTE', VOU_PENSAR, nova));
+  m.eventos.set(3, { entradaEm: nova, saidaEm: 0 });
+  await rodarUnidade(semPadrao(), 'final', noDia(33));
+  assert.equal(movidasAEspera(), 2);
+});
+
+test('pergunta nova que não fala em esperar não devolve o cartão', async () => {
+  m.estado = 'ligado';
+  poeQuemVaiPensar();
+  await rodarUnidade(semPadrao(), 'durante', deps());
+  m.leads.set(3, lead(3, { campos: { 1: 'Morno', 3: 'Lombar', 5: 'Vai decidir' } }));
+  m.falas.get(3)!.push(fala('PACIENTE', 'Qual é o endereço de vocês?', hora(1)));
+  m.eventos.set(3, { entradaEm: hora(1), saidaEm: 0 });
+  await rodarUnidade(semPadrao(), 'durante', deps());
+  assert.equal(movidasAEspera(), 1);
+});
+
+test('o banco é consultado SEM limite de idade para saber quem já esteve em EM ESPERA', async () => {
+  const tabela = prisma.organizacaoIaRegistro as unknown as { findMany: (a: unknown) => Promise<unknown[]> };
+  const original = tabela.findMany;
+  let pedido: { where: Record<string, unknown>; distinct: string[] } | null = null;
+  const quando = new Date('2026-09-01T12:00:00Z');
+  tabela.findMany = async (a) => {
+    pedido = a as NonNullable<typeof pedido>;
+    return [{ kommoLeadId: 3, ultimaMsgEm: quando, criadoEm: AGORA }, { kommoLeadId: 4, ultimaMsgEm: null, criadoEm: quando }];
+  };
+  try {
+    const vistos = await depsReais.diario.vistosNaEspera('u1', [3, 4]);
+    assert.deepEqual([...vistos], [[3, quando.getTime() / 1000], [4, quando.getTime() / 1000]]);
+  } finally {
+    tabela.findMany = original;
+  }
+  assert.ok(pedido);
+  assert.equal('criadoEm' in (pedido as { where: object }).where, false);
+  assert.deepEqual((pedido as { distinct: string[] }).distinct, ['kommoLeadId']);
+});
+
+// ── sem data, o motivo é obrigatório para a etapa mudar ─────────────────────────────────────────────────────
+
+const SEM_A_OPCAO = DEFS.map((x) => (x.id === 5 ? { ...x, enums: [{ id: 51, value: 'Financeiro agora não' }] } : x));
+
+for (const [caso, defs] of [['a opção do motivo', SEM_A_OPCAO], ['o campo do motivo', DEFS.filter((x) => x.id !== 5)]] as const) {
+  test(`sem data e sem ${caso} na conta: não move, não dá erro e não tenta gravar de novo`, async () => {
+    for (const status_id of [ST.QUALIF, ST.ESPERA]) {
+      m.estado = 'ligado';
+      m.registros = [];
+      m.escritas = [];
+      poeQuemVaiPensar({}, { status_id, campos: { 1: 'Morno', 3: 'Lombar' } });
+      const d = deps();
+      d.campos = async () => defs;
+      await rodarUnidade(semPadrao(), 'durante', d);
+      await rodarUnidade(semPadrao(), 'durante', d);
+      assert.deepEqual(m.escritas, []);
+      assert.deepEqual(m.registros.map((r) => r.resultado), ['sem_mudanca']);
+      assert.match(m.registros[0].motivoPulo ?? '', /não aceita o motivo da espera «Vai decidir»/);
+    }
+  });
+}
+
+test('aplicarPlano sem data: se o motivo não entra, a etapa NÃO muda (mesmo que o plano tenha chegado até aqui)', async () => {
+  const d = deps();
+  const r = await aplicarPlano({
+    unit: semPadrao(), kommo: d.kommo(semPadrao()), funis, deps: d, lead: lead(3), etapaNome: 'EM QUALIFICAÇÃO', campos: camposDaConta(SEM_A_OPCAO), config: lerConfigDaUnidade('doutor-hernia-salto', null)!,
+    plano: { pulos: [], temperatura: null, mudancas: [{ tipo: 'etapa', antes: 'EM QUALIFICAÇÃO', depois: 'EM ESPERA', alvo: 'ESPERA', porque: 'x', motivoDaEspera: 'Vai decidir', origemDaData: 'sem_data' }] },
+  });
+  assert.deepEqual(r.feito, []);
+  assert.match(r.falhou.join(' '), /não movi/);
+  assert.deepEqual(m.escritas, []);
+});
+
+test('data do paciente fora do prazo: nota e relatório dizem «fora do prazo», não «sem data combinada»', async () => {
+  for (const data of ['2029-01-01', '2026-01-05']) {
+    m.estado = 'ligado';
+    m.registros = [];
+    m.escritas = [];
+    m.relatorios = [];
+    m.relatorioLigado = true;
+    poeQuemVaiPensar({ situacao: 'volta_com_data', data_para_voltar: data });
+    const u = unidade('doutor-hernia-salto', { pipelineIntents: { organizacao_ia: { dias_retomar_padrao: null, nota_no_cartao: true, grupo_relatorio: 'g@g.us' } } as never });
+    await rodarUnidade(u, 'durante', deps());
+    const nota = m.escritas.find((e) => e.startsWith('nota')) ?? '';
+    assert.match(nota, /data do paciente \(\d{2}\/\d{2}\/\d{4}\) fora do prazo, «Retomar em» não preenchido/);
+    assert.doesNotMatch(nota, /sem data combinada/);
+    assert.match(m.relatorios[0]?.texto ?? '', /data fora do prazo, sem «Retomar em»/);
+  }
 });

@@ -654,3 +654,10 @@ test('paciente que nunca escreveu (só a clínica falou): mesmo depois do prazo,
 test('controle: veio do anúncio há 40 min: sem mudança', () => {
   assert.deepEqual(organizar([fala('PACIENTE', AD, min(40)), fala('SOFIA', 'Olá! Com quem eu falo?', min(39))], {}).mudancas, []);
 });
+
+test('COMPARECEU: motivo que sobrou de uma espera anterior não segura a data nova; se o diário viu o cartão em EM ESPERA depois da fala, segura', () => {
+  const b: FatosBrutos = { situacao: 'volta_com_data', trecho_situacao: 'Vou pensar e converso com minha esposa, depois te falo', data_para_voltar: '2027-01-04' };
+  const compareceu = { etapa: 'COMPARECEU' as const, etapaNome: 'COMPARECEU', motivoDaEspera: 'Vai decidir' };
+  assert.equal(etapa(organizar(VAI_PENSAR, b, compareceu))?.alvo, 'ESPERA');
+  assert.equal(etapa(organizar(VAI_PENSAR, b, { ...compareceu, vistoNaEsperaEm: AGORA })), undefined);
+});

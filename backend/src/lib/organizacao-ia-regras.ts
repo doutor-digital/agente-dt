@@ -86,6 +86,8 @@ export interface Fatos {
   marcou: SimNaoSei;
   /** epoch (s) da fala que prova o «marcou»; sem hora não dá para saber se ainda vale */
   marcouEm?: number | null;
+  /** epoch (s) da fala do paciente que prova a situação: é o que diz se ela é NOVA para quem já saiu de EM ESPERA */
+  situacaoEm?: number | null;
   /** o paciente escreveu um nome MAIOR que a cidade que a IA devolveu («Salto de Pirapora» × «Salto»): é outra cidade */
   cidadeIncerta?: string;
   situacao: Situacao;
@@ -131,8 +133,6 @@ export interface ResumoDaConversa {
   /** epoch (s) da última fala do paciente, ou null */
   ultimaDoPacienteEm: number | null;
   ultimaFoiDoPaciente: boolean;
-  /** epoch (s) da última fala do paciente que diz algo («ok, obrigado» não conta), ou null/ausente */
-  ultimaComConteudoEm?: number | null;
 }
 
 const maisNova = (a: FalaDaConversa | null, f: FalaDaConversa) => (!a || (f.em as number) >= (a.em as number) ? f : a);
@@ -155,7 +155,6 @@ export function resumirConversa(falas: readonly FalaDaConversa[]): ResumoDaConve
     primeiraEm: comHora.length ? Math.min(...comHora.map((f) => f.em as number)) : null,
     ultimaEm: ultima?.em ?? null,
     ultimaDoPacienteEm: ultimaDoPaciente?.em ?? null,
-    ultimaComConteudoEm: comHora.filter((f) => f.autor === 'PACIENTE' && ehSubstantiva(f.texto)).reduce<FalaDaConversa | null>(maisNova, null)?.em ?? null,
     ultimaFoiDoPaciente: !!ultima && ultima.autor === 'PACIENTE',
   };
 }
@@ -195,8 +194,10 @@ export interface CartaoParaOrganizar {
   retomarEmEpoch: number | null;
   /** ⊘ Motivo da espera já preenchido, ou null/ausente */
   motivoDaEspera?: string | null;
-  /** última mensagem (epoch s) da conversa com que ESTA automação levou o cartão a EM ESPERA sem data (do diário), ou null/ausente */
-  levadoAEsperaSemDataEm?: number | null;
+  /** até que mensagem (epoch s) a conversa ia na última vez em que o diário viu o cartão em EM ESPERA, sem limite de idade; null/ausente = nunca viu */
+  vistoNaEsperaEm?: number | null;
+  /** opções do ⊘ Motivo da espera que a conta aceita ([] = a conta não tem o campo); ausente = não sei */
+  opcoesDoMotivoDaEspera?: readonly string[];
   /** o que ESTA automação gravou por último em cada campo (do registro): alguém mexer depois dela = respeitar */
   ultimosMeus: Partial<Record<CampoOrganizado, string>>;
   /** há consulta de pé no cartão (data futura e situação viva) */
@@ -318,6 +319,8 @@ export interface MudancaDeEtapa {
   /** só ESPERA: AAAA-MM-DD; ausente com `origemDaData: 'sem_data'` */
   retomarEm?: string;
   origemDaData?: 'paciente' | 'padrao' | 'sem_data';
+  /** só `sem_data`: a data (AAAA-MM-DD) que o paciente DEU e não vale (passada ou além de `max_dias_retomar`) */
+  dataRecusada?: string;
   /** o cartão já está nesta etapa (EM ESPERA sem data): grava só os campos, não mexe na etapa */
   soCampos?: boolean;
 }
@@ -469,6 +472,10 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
     return null;
   };
   const horasDesde = (epoch: number | null) => (epoch === null ? null : (cal.agora - epoch) / 3600);
+  // saiu de EM ESPERA (alguém decidiu): só volta se o paciente falar de novo em esperar, DEPOIS de o cartão ter estado lá
+  const vistoNaEspera = cartao.vistoNaEsperaEm ?? null;
+  const disseDeNovo = vistoNaEspera !== null && (fatos.situacaoEm ?? 0) > vistoNaEspera;
+  const respeitoQuemTirou = () => nao('o cartão já esteve em EM ESPERA e saiu: só volta se o paciente disser algo novo sobre esperar');
 
   // AGENDADO, NÃO COMPARECEU, GANHO e TRATAMENTO vêm do CRM/franquia: nunca são tocados
   if (cartao.etapa === 'AGENDADO' || cartao.etapa === 'NAO_COMPARECEU' || cartao.etapa === 'NEGOCIACAO' || cartao.etapa === 'CONFERIR') return null;
@@ -483,6 +490,8 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
     }
     if ((fatos.situacao === 'volta_com_data' || fatos.situacao === 'vai_pensar') && fatos.dataParaVoltar) {
       const r = escolherRetomarEm(fatos, cal, config);
+      // aqui o motivo preenchido não conta: pode ser sobra de uma espera de ANTES da consulta
+      if (r?.origem === 'paciente' && vistoNaEspera !== null && !disseDeNovo) return respeitoQuemTirou();
       if (r?.origem === 'paciente') return { tipo: 'etapa', antes: cartao.etapaNome, depois: 'EM ESPERA', alvo: 'ESPERA', porque: 'avaliou, não fechou e deu data para voltar', trecho: fatos.trechos.situacao, motivoDaEspera: config.motivosDaEspera.vaiDecidir, retomarEm: r.data, origemDaData: 'paciente' };
     }
     return null;
@@ -512,15 +521,20 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
     if (cartao.etapa === 'ESPERA' && cartao.retomarEmEpoch !== null) return null; // a espera já tem data: decisão de gente ou de outro robô
     if (cartao.etapa !== 'ESPERA' && cartao.retomarEmEpoch !== null) return nao('já existe «Retomar em»: alguém decidiu esperar');
     const r = escolherRetomarEm(fatos, cal, config);
-    // sem «Retomar em» nada no cartão segura a decisão de quem o tirou de EM ESPERA: só volto se o paciente disser algo novo
-    const levei = cartao.levadoAEsperaSemDataEm ?? null;
-    if (!r && cartao.etapa !== 'ESPERA' && levei !== null && (conversa.ultimaComConteudoEm ?? 0) <= levei) return nao('já levei para EM ESPERA e o paciente não disse nada novo: alguém tirou de lá, respeito');
+    // o motivo preenchido fora de EM ESPERA dura no cartão: vale mesmo que o diário nunca o tenha visto lá
+    if (cartao.etapa !== 'ESPERA' && (vistoNaEspera !== null || !VAZIO(cartao.motivoDaEspera)) && !disseDeNovo) return respeitoQuemTirou();
+    if (!r && VAZIO(cartao.motivoDaEspera)) {
+      // sem data, o motivo é a única coisa que explica a espera: se a conta não o aceita, o cartão não anda
+      const opcoes = cartao.opcoesDoMotivoDaEspera;
+      if (opcoes && !opcoes.some((o) => normalizarTexto(o) === normalizarTexto(esp.motivo))) return nao(`sem data para retomar e a conta não aceita o motivo da espera «${esp.motivo}»: não mexo`);
+    }
     // sem data a gravar e já em EM ESPERA com motivo: não sobra nada para completar
     if (!r && cartao.etapa === 'ESPERA' && !VAZIO(cartao.motivoDaEspera)) return null;
-    const semData = fatos.dataParaVoltar ? `a data que o paciente deu (${fatos.dataParaVoltar}) está fora do prazo aceito` : 'sem data combinada';
+    const recusada = r ? undefined : fatos.dataParaVoltar;
+    const semData = recusada ? `a data que o paciente deu (${recusada}) está fora do prazo aceito` : 'sem data combinada';
     return {
       tipo: 'etapa', antes: cartao.etapaNome, depois: 'EM ESPERA', alvo: 'ESPERA', porque: r ? esp.porque : `${esp.porque}; ${semData}: não preencho «Retomar em»`, trecho: fatos.trechos.situacao,
-      motivoDaEspera: esp.motivo, ...(r ? { retomarEm: r.data, origemDaData: r.origem } : { origemDaData: 'sem_data' as const }), ...(cartao.etapa === 'ESPERA' ? { soCampos: true } : {}),
+      motivoDaEspera: esp.motivo, ...(r ? { retomarEm: r.data, origemDaData: r.origem } : { origemDaData: 'sem_data' as const, ...(recusada ? { dataRecusada: recusada } : {}) }), ...(cartao.etapa === 'ESPERA' ? { soCampos: true } : {}),
     };
   }
 
@@ -704,6 +718,7 @@ export function conferirFatos(b: FatosBrutos, falas: readonly FalaDaConversa[]):
     else if (SITUACOES_QUE_ENVELHECEM.has(sit) && !ultimas.includes(doPaciente[iS])) recusas.push(`situação «${sit}» dita antes e superada pelo que veio depois`);
     else {
       f.situacao = sit;
+      f.situacaoEm = doPaciente[iS].em ?? null;
       f.trechos.situacao = corta(iS);
     }
   }
