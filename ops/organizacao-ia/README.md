@@ -98,7 +98,7 @@ Não são «regra» e ficam em variável de ambiente (ajuste sem mexer em regra)
 - «marcou» vale por 72 h e cai se a conversa falar em desmarcar/remarcar depois. Unidade sem o CRM da franquia: não move para CONFERIR.
 - Relatório no grupo da secretária: chave `organizacao-ia-relatorio` (nasce desligada), grupo em `grupo_relatorio` (Salto preenchido; Tatuí vazio), envio por `ORGANIZACAO_IA_RELATORIO_EVOLUTION_URL` (+ `_HEADER`/`_VALUE`, com queda para `EVOLUTION_ALERT_*`).
 - Campo ⌂ Cidade de Tatuí: `node ops/organizacao-ia/campo-cidade-tatui.mjs` (mede) e `... criar` (cria). O código acha o campo pelo nome. Depois de criado, os outros robôs que gravam ⌂ Cidade por nome também passam a gravá-lo em Tatuí.
-- Sem data combinada e `dias_retomar_padrao: null` (29/12): EM ESPERA só com o motivo. Dois efeitos de outros robôs: o `parados` leva a PERDIDO, sem régua, o cartão de EM ESPERA quieto há 30 dias que **não** esteja Quente/Morno; e a tela «Conferir» lista «Em EM ESPERA sem data para retomar».
+- Sem data combinada e `dias_retomar_padrao: null` (29/12): EM ESPERA só com o motivo. Dois efeitos de outros robôs: o `parados` leva a PERDIDO, sem régua, o cartão de EM ESPERA quieto há 30 dias que **não** esteja Quente/Morno; a tela «Conferir» lista «Em EM ESPERA sem data para retomar»; e, com a `volta-espera` ligada (Salto e Tatuí estão), o paciente que escreve algo volta a EM QUALIFICAÇÃO. A automação só o leva de novo se ele disser algo novo (quem o tirou de lá à mão é respeitado).
 - Quem nunca escreveu nada (só a clínica falou: disparo, resgate, retomada) não é tocado. O prazo do «Não interagiu» conta da última fala do paciente.
 
 ## Ponto de atenção: ◷ Data da Consulta

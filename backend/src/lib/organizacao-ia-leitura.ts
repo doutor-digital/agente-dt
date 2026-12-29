@@ -15,7 +15,7 @@ const MAX_CHARS_POR_FALA = 500;
 const ROTULO = { PACIENTE: 'PACIENTE', SOFIA: 'CLÍNICA (assistente virtual ou robô)', EQUIPE: 'CLÍNICA (atendente)' } as const;
 
 export function instrucao(doresExtras: readonly string[] = []): string {
-  const extras = doresExtras.length ? ` Esta clínica TAMBÉM trata: ${doresExtras.join(', ')}.` : '';
+  const extras = doresExtras.length ? ` Esta clínica TAMBÉM trata: ${doresExtras.join('; ')}.` : '';
   return [
     'Você lê a conversa de WhatsApp entre um paciente (ou interessado) e uma clínica de coluna (hérnia de disco, dor lombar, cervical, ciática) e extrai FATOS para organizar o cartão dele no CRM.',
     'Você NÃO conversa, NÃO responde ao paciente e NÃO decide nada além dos fatos pedidos. Responda SOMENTE com JSON.',

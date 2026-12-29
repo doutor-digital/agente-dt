@@ -13,7 +13,7 @@
     "nota_no_cartao": "true = deixa uma nota curta no cartão dizendo o que mudou.",
     "rebaixa_quente": "true = pode baixar um «Quente» que a conversa não sustenta (false = nunca rebaixa).",
     "exige_resposta_da_clinica": "true = «Não interagiu» só se a clínica chegou a responder.",
-    "sem_dinheiro_voltando": "«espera» = EM ESPERA + Retomar em; «nada» = não mexe na etapa.",
+    "sem_dinheiro_voltando": "«espera» = EM ESPERA («Retomar em» só se houver data); «nada» = não mexe na etapa.",
     "sem_dinheiro_encerrou": "«perdido» = PERDIDO com o motivo de sem condições; «nada» = não mexe na etapa.",
     "so_plano_de_saude": "«perdido» = Frio + PERDIDO «Plano de Saúde»; «nada» = não mexe na etapa.",
     "motivo_nao_interagiu": "nome EXATO do motivo de perda (Kommo e ⊘ Motivo do não agendamento).",

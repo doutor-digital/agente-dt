@@ -131,6 +131,8 @@ export interface ResumoDaConversa {
   /** epoch (s) da última fala do paciente, ou null */
   ultimaDoPacienteEm: number | null;
   ultimaFoiDoPaciente: boolean;
+  /** epoch (s) da última fala do paciente que diz algo («ok, obrigado» não conta), ou null/ausente */
+  ultimaComConteudoEm?: number | null;
 }
 
 const maisNova = (a: FalaDaConversa | null, f: FalaDaConversa) => (!a || (f.em as number) >= (a.em as number) ? f : a);
@@ -153,6 +155,7 @@ export function resumirConversa(falas: readonly FalaDaConversa[]): ResumoDaConve
     primeiraEm: comHora.length ? Math.min(...comHora.map((f) => f.em as number)) : null,
     ultimaEm: ultima?.em ?? null,
     ultimaDoPacienteEm: ultimaDoPaciente?.em ?? null,
+    ultimaComConteudoEm: comHora.filter((f) => f.autor === 'PACIENTE' && ehSubstantiva(f.texto)).reduce<FalaDaConversa | null>(maisNova, null)?.em ?? null,
     ultimaFoiDoPaciente: !!ultima && ultima.autor === 'PACIENTE',
   };
 }
@@ -192,6 +195,8 @@ export interface CartaoParaOrganizar {
   retomarEmEpoch: number | null;
   /** ⊘ Motivo da espera já preenchido, ou null/ausente */
   motivoDaEspera?: string | null;
+  /** última mensagem (epoch s) da conversa com que ESTA automação levou o cartão a EM ESPERA sem data (do diário), ou null/ausente */
+  levadoAEsperaSemDataEm?: number | null;
   /** o que ESTA automação gravou por último em cada campo (do registro): alguém mexer depois dela = respeitar */
   ultimosMeus: Partial<Record<CampoOrganizado, string>>;
   /** há consulta de pé no cartão (data futura e situação viva) */
@@ -507,6 +512,9 @@ function decidirEtapa(e: EntradaDoPlano, temp: ResultadoDaTemperatura, pulos: Pu
     if (cartao.etapa === 'ESPERA' && cartao.retomarEmEpoch !== null) return null; // a espera já tem data: decisão de gente ou de outro robô
     if (cartao.etapa !== 'ESPERA' && cartao.retomarEmEpoch !== null) return nao('já existe «Retomar em»: alguém decidiu esperar');
     const r = escolherRetomarEm(fatos, cal, config);
+    // sem «Retomar em» nada no cartão segura a decisão de quem o tirou de EM ESPERA: só volto se o paciente disser algo novo
+    const levei = cartao.levadoAEsperaSemDataEm ?? null;
+    if (!r && cartao.etapa !== 'ESPERA' && levei !== null && (conversa.ultimaComConteudoEm ?? 0) <= levei) return nao('já levei para EM ESPERA e o paciente não disse nada novo: alguém tirou de lá, respeito');
     // sem data a gravar e já em EM ESPERA com motivo: não sobra nada para completar
     if (!r && cartao.etapa === 'ESPERA' && !VAZIO(cartao.motivoDaEspera)) return null;
     const semData = fatos.dataParaVoltar ? `a data que o paciente deu (${fatos.dataParaVoltar}) está fora do prazo aceito` : 'sem data combinada';

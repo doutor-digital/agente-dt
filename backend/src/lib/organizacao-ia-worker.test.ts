@@ -347,6 +347,31 @@ test('LIGADO sem data e `dias_retomar_padrao: null`: EM ESPERA com o motivo, SEM
   assert.equal(m.escritas.length, antes, 'já está em EM ESPERA com o motivo: nada a gravar');
 });
 
+test('sem data: quem a equipe tirou de EM ESPERA fica onde está até o paciente dizer algo novo', async () => {
+  m.estado = 'ligado';
+  poeQuemVaiPensar();
+  await rodarUnidade(semPadrao(), 'durante', deps());
+  const movidas = () => m.escritas.filter((e) => e.startsWith('mover 3 3')).length;
+  assert.equal(movidas(), 1);
+  m.leads.set(3, lead(3, { campos: { 1: 'Morno', 3: 'Lombar', 5: 'Vai decidir' } })); // voltou a EM QUALIFICAÇÃO
+  await rodarUnidade(semPadrao(), 'final', deps());
+  m.falas.get(3)!.push(fala('PACIENTE', 'ok, obrigado', hora(1)));
+  m.eventos.set(3, { entradaEm: hora(1), saidaEm: 0 });
+  await rodarUnidade(semPadrao(), 'durante', deps());
+  assert.equal(movidas(), 1, 'não desfaz a decisão da equipe');
+  m.falas.get(3)!.push(fala('PACIENTE', VOU_PENSAR, hora(0.75)));
+  m.eventos.set(3, { entradaEm: hora(0.75), saidaEm: 0 });
+  await rodarUnidade(semPadrao(), 'durante', deps());
+  assert.equal(movidas(), 2, 'disse de novo: volta para EM ESPERA');
+});
+
+test('nota de quem já estava em EM ESPERA: diz o que foi completado, nunca sai vazia', async () => {
+  m.estado = 'ligado';
+  poeQuemVaiPensar({}, { status_id: ST.ESPERA, campos: { 1: 'Morno', 3: 'Lombar' } });
+  await rodarUnidade(semPadrao(), 'durante', deps());
+  assert.match(m.escritas.find((e) => e.startsWith('nota')) ?? '', /EM ESPERA completada \(motivo da espera: Vai decidir; sem data combinada/);
+});
+
 test('SECO sem data e padrão null: o registro diz que vai sem «Retomar em»', async () => {
   m.estado = 'seco';
   poeQuemVaiPensar();

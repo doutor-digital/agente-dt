@@ -333,6 +333,12 @@ export function ultimosMeus(registros: readonly Registro[]): Partial<Record<Camp
   return out;
 }
 
+/** Até que mensagem a conversa ia quando ESTA automação levou o cartão a EM ESPERA sem data (epoch s), ou null. */
+export function levadoAEsperaSemData(registros: readonly Registro[]): number | null {
+  const r = registros.find((x) => x.modo === 'ligado' && x.aplicado?.feito.includes('etapa') && x.plano?.mudancas.some((m) => m.tipo === 'etapa' && m.origemDaData === 'sem_data'));
+  return r?.ultimaMsgEm ? Math.floor(r.ultimaMsgEm.getTime() / 1000) : null;
+}
+
 /** Quantas vezes o campo foi gravado por esta automação no cartão nas últimas 24 h. */
 export function gravacoesDoCampo(registros: readonly Registro[], campo: CampoOrganizado, agora: Date): number {
   return registros.filter((r) => r.modo === 'ligado' && r.aplicado?.feito.includes(campo) && agora.getTime() - r.criadoEm.getTime() < 24 * 3_600_000).length;
@@ -366,6 +372,7 @@ export function cartaoParaOrganizar(o: {
     temCampoCidade: campos.cidade !== null,
     retomarEmEpoch: epochDoCampo(lead, campos.retomarEm),
     motivoDaEspera: valorTexto(lead, campos.motivoEspera),
+    levadoAEsperaSemDataEm: levadoAEsperaSemData(o.registros),
     ultimosMeus: ultimosMeus(o.registros),
     temConsultaMarcada: comConsultaFutura(lead, o.agoraEpoch),
     etiquetaQueSegura: etiqueta,
@@ -898,11 +905,15 @@ export async function aplicarPlano(a: AplicarEntrada): Promise<{ feito: string[]
   // a nota curta (chave opcional, desligada até a Dra. Luana responder): nunca impede o resto
   if (a.config.notaNoCartao && feito.length) {
     // a etapa vem primeiro: a nota é cortada em TAMANHO_DA_NOTA e uma queixa longa não pode comer o aviso da espera sem data
-    const texto = `IA organizou o cartão: ${plano.mudancas.filter((m) => feito.includes(m.tipo === 'campo' ? m.campo : 'etapa')).sort((x, y) => Number(y.tipo === 'etapa') - Number(x.tipo === 'etapa')).map((m) => (m.tipo === 'campo' ? `${nomeDoCampo(m.campo)} → ${m.depois}` : `etapa → ${m.depois}${esperaSemData(m, feito)}`)).join('; ')}.`;
+    const texto = `IA organizou o cartão: ${plano.mudancas.filter((m) => foiFeita(m, feito)).sort((x, y) => Number(y.tipo === 'etapa') - Number(x.tipo === 'etapa')).map((m) => (m.tipo === 'campo' ? `${nomeDoCampo(m.campo)} → ${m.depois}` : m.soCampos ? `EM ESPERA completada${m.retomarEm ? ` (retomar em ${m.retomarEm.split('-').reverse().join('/')})` : esperaSemData(m, feito)}` : `etapa → ${m.depois}${esperaSemData(m, feito)}`)).join('; ')}.`;
     await kommo.addLeadNote(lead.id, texto.slice(0, TAMANHO_DA_NOTA)).catch((err) => logger.warn({ err: String(err), unit: unit.slug, leadId: lead.id }, 'organizacao-ia: não consegui deixar a nota'));
   }
   return { feito, falhou };
 }
+
+/** A mudança entrou no cartão? `soCampos` não move a etapa: vale o motivo ou a data que ela gravou. */
+const foiFeita = (m: Mudanca, feito: readonly string[]): boolean =>
+  m.tipo === 'campo' ? feito.includes(m.campo) : m.soCampos ? feito.includes('motivo_espera') || feito.includes('retomar_em') : feito.includes('etapa');
 
 /** O que a nota diz da espera sem data (só cita o motivo que de fato entrou). */
 function esperaSemData(m: MudancaDeEtapa, feito: readonly string[]): string {

@@ -100,7 +100,7 @@ export const CHAVES_DOS_PARAMETROS: ReadonlyArray<{ chave: string; oQueE: string
   { chave: 'nota_no_cartao', oQueE: 'true = deixa uma nota curta no cartão dizendo o que mudou.' },
   { chave: 'rebaixa_quente', oQueE: 'true = pode baixar um «Quente» que a conversa não sustenta (false = nunca rebaixa).' },
   { chave: 'exige_resposta_da_clinica', oQueE: 'true = «Não interagiu» só se a clínica chegou a responder.' },
-  { chave: 'sem_dinheiro_voltando', oQueE: '«espera» = EM ESPERA + Retomar em; «nada» = não mexe na etapa.' },
+  { chave: 'sem_dinheiro_voltando', oQueE: '«espera» = EM ESPERA («Retomar em» só se houver data); «nada» = não mexe na etapa.' },
   { chave: 'sem_dinheiro_encerrou', oQueE: '«perdido» = PERDIDO com o motivo de sem condições; «nada» = não mexe na etapa.' },
   { chave: 'so_plano_de_saude', oQueE: '«perdido» = Frio + PERDIDO «Plano de Saúde»; «nada» = não mexe na etapa.' },
   { chave: 'motivo_nao_interagiu', oQueE: 'nome EXATO do motivo de perda (Kommo e ⊘ Motivo do não agendamento).' },
