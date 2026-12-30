@@ -1,5 +1,5 @@
 /**
- * A TRAVA DO HORÁRIO na Sofia do CRM (Chatwoot) — automação `chatwoot-trava-horario`, padrão DESLIGADA, só Parauapebas.
+ * A TRAVA DO HORÁRIO na Sofia do CRM (Chatwoot) — automação `chatwoot-trava-horario`, padrão DESLIGADA; existe em Parauapebas e nas 7 que saíram do Kommo em dezembro (nelas, de conta própria, nasce em «só no papel»).
  *
  * No Kommo, a resposta pronta passa por `travaDoHorario` (agent/horario-oferecido.ts, chamada em agent/graph.ts): horário que já passou, horário de uma
  * consulta velha à agenda, horário oferecido sem ter consultado a agenda e «manhã ou tarde?» no lugar de dois horários. O laço do CRM
@@ -46,8 +46,11 @@ import { logger } from './logger.js';
 import { registrarSimulacao } from './so-no-papel.js';
 
 export const ID_TRAVA_HORARIO = 'chatwoot-trava-horario';
-/** Só o piloto: o catálogo (`automacoes.ts`) também diz `soNasUnidades`, mas aqui é a trava de verdade (o catálogo só decide o que a tela mostra). */
-export const UNIDADES_DA_TRAVA: readonly string[] = ['doutor-hernia-parauapebas'];
+/**
+ * Onde a trava pode existir: o catálogo (`automacoes.ts`) também diz `soNasUnidades`, mas aqui é a trava de verdade (o catálogo só decide o que a tela mostra).
+ * Parauapebas (piloto, ligada desde 09/12) + as 7 que saíram do Kommo para o CRM em 23–28/12 com a Sofia ligada (pedido do João, 30/12: «faltando automações… faz tudo hoje»).
+ */
+export const UNIDADES_DA_TRAVA: readonly string[] = ['doutor-hernia-parauapebas', 'doutor-hernia-imperatriz', 'doutor-hernia-maraba', 'doutor-hernia-balsas', 'doutor-hernia-araguaina', 'doutor-hernia-rioverde', 'doutor-hernia-acailandia', 'doutor-hernia-canaa'];
 
 /** O estado da trava numa unidade: fora do piloto é SEMPRE desligado (a tela mostra «fora», o código também recusa). */
 export function estadoDaTravaDoHorario(slug: string, env: NodeJS.ProcessEnv = process.env): Estado {
