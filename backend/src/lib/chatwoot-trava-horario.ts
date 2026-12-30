@@ -1,5 +1,5 @@
 /**
- * A TRAVA DO HORÁRIO na Sofia do CRM (Chatwoot) — automação `chatwoot-trava-horario`, padrão DESLIGADA, só Parauapebas.
+ * A TRAVA DO HORÁRIO na Sofia do CRM (Chatwoot) — automação `chatwoot-trava-horario`, padrão DESLIGADA; existe em Parauapebas e nas 7 que saíram do Kommo em dezembro (nelas, de conta própria, nasce em «só no papel»).
  *
  * No Kommo, a resposta pronta passa por `travaDoHorario` (agent/horario-oferecido.ts, chamada em agent/graph.ts): horário que já passou, horário de uma
  * consulta velha à agenda, horário oferecido sem ter consultado a agenda e «manhã ou tarde?» no lugar de dois horários. O laço do CRM
