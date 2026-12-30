@@ -34,7 +34,7 @@ test('consulta de pé: data de hoje em diante e situação que não seja desmarc
   assert.equal(consultaDePe({ data_consulta: 'amanhã' }, HOJE), false);
 });
 
-const sinais = (o: Partial<SinaisDaQualificacao> = {}): SinaisDaQualificacao => ({ atual: '', etapa: 'Sofia qualifica', consultaMarcada: false, consultouHorarios: false, funilComercial: true, turnosDoPaciente: 1, modeloDecidiuNoTurno: false, ...o });
+const sinais = (o: Partial<SinaisDaQualificacao> = {}): SinaisDaQualificacao => ({ atual: '', etapa: 'Sofia qualifica', consultaMarcada: false, consultouHorarios: false, funilComercial: true, turnosDoPaciente: 1, temQueixa: false, modeloDecidiuNoTurno: false, ...o });
 
 test('qualificação do sistema: consulta marcada e vazia → Quente (também quando a ATENDENTE marcou)', () => {
   assert.deepEqual(qualificacaoDoTurno(sinais({ consultaMarcada: true })), { valor: 'Quente', porque: 'consulta marcada' });
@@ -70,8 +70,8 @@ test('qualificação do sistema: só no funil comercial ABERTO — nada em Fecho
 });
 
 test('qualificação do sistema: conversou (2+ turnos) e vazia → Morno; um turno só («oi» do anúncio) não é sinal; nunca grava Frio', () => {
-  assert.equal(qualificacaoDoTurno(sinais({ turnosDoPaciente: TURNOS_PARA_MORNO - 1 })), null);
-  assert.deepEqual(qualificacaoDoTurno(sinais({ turnosDoPaciente: TURNOS_PARA_MORNO })), { valor: 'Morno', porque: 'conversou' });
+  assert.equal(qualificacaoDoTurno(sinais({ temQueixa: true, turnosDoPaciente: TURNOS_PARA_MORNO - 1 })), null);
+  assert.deepEqual(qualificacaoDoTurno(sinais({ temQueixa: true, turnosDoPaciente: TURNOS_PARA_MORNO })), { valor: 'Morno', porque: 'tem dor e conversou' });
   assert.equal(qualificacaoDoTurno(sinais({ turnosDoPaciente: 9, atual: 'Morno' })), null, 'já tem: não regrava');
   assert.equal(qualificacaoDoTurno(sinais({ turnosDoPaciente: 9, atual: 'Frio' })), null);
   for (const f of [0, 1, 2, 5, 40]) for (const atual of ['', 'Quente', 'Morno', 'Frio']) assert.notEqual(qualificacaoDoTurno(sinais({ turnosDoPaciente: f, atual, consultouHorarios: f % 2 === 0 }))?.valor, 'Frio');
@@ -83,7 +83,7 @@ test('qualificação do sistema: o modelo decidiu NESTA rodada → o sistema nã
 });
 
 test('ponto fixo: aplicar a decisão e decidir de novo não grava nada (sem briga de dois escritores)', () => {
-  for (const base of [sinais({ consultaMarcada: true }), sinais({ consultouHorarios: true }), sinais({ turnosDoPaciente: 4 }), sinais({ consultaMarcada: true, etapa: 'Agendado' })]) {
+  for (const base of [sinais({ consultaMarcada: true }), sinais({ consultouHorarios: true }), sinais({ temQueixa: true, turnosDoPaciente: 4 }), sinais({ consultaMarcada: true, etapa: 'Agendado' })]) {
     const d = qualificacaoDoTurno(base);
     assert.ok(d);
     assert.equal(qualificacaoDoTurno({ ...base, atual: d.valor }), null, `depois de gravar ${d.valor} (${d.porque}) o próximo ciclo não grava`);
@@ -484,6 +484,73 @@ test('a chave de desligar tira as ferramentas novas sem quebrar o esquema', asyn
   assert.equal(m.chat.gravados.length + m.chat.doContato.length + m.chat.nomes.length, 0);
 });
 
+// ── regra do João (30/12/2026): «pela vontade de marcar» ───────────────────────────────────────────
+
+test('Morno só com DOR: sem queixa o sistema não grava nada (fica vazio), por mais que o paciente fale; com queixa e 2 turnos grava Morno', () => {
+  for (const turnos of [TURNOS_PARA_MORNO, 5, 40]) assert.equal(qualificacaoDoTurno(sinais({ turnosDoPaciente: turnos })), null, `sem queixa, ${turnos} turnos`);
+  assert.deepEqual(qualificacaoDoTurno(sinais({ temQueixa: true, turnosDoPaciente: TURNOS_PARA_MORNO })), { valor: 'Morno', porque: 'tem dor e conversou' });
+  // a queixa não passa por cima das outras regras
+  assert.deepEqual(qualificacaoDoTurno(sinais({ temQueixa: true, consultaMarcada: true, turnosDoPaciente: 9 })), { valor: 'Quente', porque: 'consulta marcada' });
+  assert.deepEqual(qualificacaoDoTurno(sinais({ temQueixa: true, consultouHorarios: true, turnosDoPaciente: 9 })), { valor: 'Quente', porque: 'consultou horários' });
+  assert.equal(qualificacaoDoTurno(sinais({ temQueixa: true, turnosDoPaciente: 9, modeloDecidiuNoTurno: true })), null);
+  for (const atual of ['Quente', 'Morno', 'Frio']) assert.equal(qualificacaoDoTurno(sinais({ temQueixa: true, turnosDoPaciente: 9, atual })), null, atual);
+});
+
+const morno = (x: Awaited<ReturnType<typeof roda>>) => x.chat.gravados.filter((g) => 'qualificacao' in g);
+
+test('a rodada: a queixa registrada NESTA rodada vale como dor (ligado e seco); queixa sem lastro ou só cidade não valem; cartão sem queixa fica vazio', async () => {
+  const falas = ['oi', 'estou com dor na lombar há 2 meses'];
+  const dor: Array<[string, Record<string, unknown>]> = [['registrar_dados_do_paciente', { queixa: 'dor lombar há 2 meses' }]];
+  assert.deepEqual(morno(await roda({ falas, roteiro: dor })), [{ qualificacao: 'Morno' }]);
+  // no seco a queixa não vai ao cartão: o sinal vem da ferramenta
+  const seco = await roda({ falas, roteiro: dor, modo: 'seco' });
+  assert.equal(seco.chat.gravados.length, 0);
+  assert.ok(seco.r!.acoes.some((a) => a.tool === 'registrar_qualificacao' && a.args.qualificacao === 'Morno'));
+  // uma fala só, mesmo com a queixa: nada
+  assert.deepEqual(morno(await roda({ falas: ['vim pelo anúncio, dor na lombar'], roteiro: dor })), []);
+  // queixa que o paciente não escreveu: a ferramenta recusa e não conta
+  assert.deepEqual(morno(await roda({ falas: ['oi', 'quanto custa?'], roteiro: dor })), []);
+  assert.deepEqual(morno(await roda({ falas: ['oi', 'moro em Marabá'], roteiro: [['registrar_dados_do_paciente', { cidade: 'Marabá' }]] })), []);
+  assert.deepEqual(morno(await roda({ falas: ['oi', 'só queria saber o que é isso'] })), []);
+});
+
+test('«Não informada» não é dor: nem no cartão, nem registrada na rodada', async () => {
+  const falas = ['oi', 'qual o endereço?'];
+  for (const queixa of ['Não informada', 'não informou', 'Sem informação']) assert.deepEqual(morno(await roda({ falas, attrs: { queixa } })), [], queixa);
+  const m = montar('ligado', { falas: doPaciente('queixa não informada') });
+  await m.por('registrar_dados_do_paciente').invoke({ queixa: 'não informada' });
+  assert.equal(m.estado.queixasAceitas, undefined);
+  assert.deepEqual(morno(await roda({ falas, attrs: { queixa: 'dor lombar' } })), [{ qualificacao: 'Morno' }], 'a queixa de verdade continua valendo');
+});
+
+test('queixa vazia de sentido não é dor (o mesmo filtro da trava do valor): com 2 falas fica vazio', async () => {
+  const vazias = ['Sem queixa', '—', 'N/A', 'Não informada pelo paciente', 'Nenhuma', '-', '?', 'pendente', 'não sabe', 'Não mencionada'];
+  for (const queixa of vazias) assert.deepEqual(morno(await roda({ falas: ['oi', 'qual o endereço?'], attrs: { queixa } })), [], queixa);
+  // registrada na rodada, com lastro nas falas: também não entra no sinal
+  const m = montar('ligado', { falas: doPaciente('sem queixa, só pendente de informação') });
+  await m.por('registrar_dados_do_paciente').invoke({ queixa: 'sem queixa pendente' });
+  assert.equal(m.estado.queixasAceitas, undefined);
+});
+
+test('duas queixas aceitas na mesma rodada: a última não apaga a que vale', async () => {
+  const m = montar('ligado', { falas: doPaciente('dor na lombar e formigamento na perna') });
+  await m.por('registrar_dados_do_paciente').invoke({ queixa: 'dor lombar' });
+  await m.por('registrar_dados_do_paciente').invoke({ queixa: 'formigamento na perna' });
+  assert.deepEqual(m.estado.queixasAceitas, ['dor lombar', 'formigamento na perna']);
+});
+
+test('texto pronto do anúncio não é dor: queixa que só veio dele não acende o Morno, no cartão ou registrada na rodada', async () => {
+  const anuncio = 'Olá! Tenho hérnia de disco e gostaria de agendar uma consulta!';
+  const registra: Array<[string, Record<string, unknown>]> = [['registrar_dados_do_paciente', { queixa: 'hérnia de disco' }]];
+  assert.deepEqual(morno(await roda({ falas: [anuncio, 'quanto custa?'], attrs: { queixa: 'hérnia de disco' } })), []);
+  assert.deepEqual(morno(await roda({ falas: [anuncio, 'quanto custa?'], roteiro: registra })), []);
+  // voltou a falar da dor depois da 1ª resposta: pela queixa ou por um relato de sintoma
+  assert.deepEqual(morno(await roda({ falas: [anuncio, 'essa hérnia me trava'], attrs: { queixa: 'hérnia de disco' } })), [{ qualificacao: 'Morno' }]);
+  assert.deepEqual(morno(await roda({ falas: [anuncio, 'minha perna fica dormente'], attrs: { queixa: 'hérnia de disco' } })), [{ qualificacao: 'Morno' }]);
+  // queixa que NÃO saiu da abertura (equipe ou outra conversa) vale
+  assert.deepEqual(morno(await roda({ falas: [anuncio, 'quanto custa?'], attrs: { queixa: 'ciático inflamado' } })), [{ qualificacao: 'Morno' }]);
+});
+
 // ── a rodada: a qualificação do sistema ao fim ─────────────────────────────────────────────────────
 
 let preambuloDaUltimaRodada = '';
@@ -516,7 +583,7 @@ test('a rodada: cartão com consulta de pé (marcada pela atendente) e qualifica
 });
 
 test('a rodada: o cenário do sênior — dia 1 o paciente fala 2× e o sistema grava Morno; dia 2 a atendente marca e a próxima rodada da Sofia leva para Quente', async () => {
-  const dia1 = await roda({ falas: ['oi', 'quanto custa?'] });
+  const dia1 = await roda({ falas: ['oi', 'quanto custa?'], attrs: { queixa: 'dor lombar' } });
   assert.deepEqual(dia1.chat.gravados.filter((g) => 'qualificacao' in g), [{ qualificacao: 'Morno' }]);
   const dia2 = await roda({ falas: ['obrigada', 'até quinta'], attrs: { qualificacao: 'Morno', etapa: 'Agendado', data_consulta: '2027-01-07', situacao_consulta: 'Agendado', categoria_consulta: 'Avaliação' } });
   assert.deepEqual(dia2.chat.gravados.filter((g) => 'qualificacao' in g), [{ qualificacao: 'Quente' }]);
@@ -526,16 +593,16 @@ test('a rodada: o cenário do sênior — dia 1 o paciente fala 2× e o sistema 
 });
 
 test('a rodada: conversou (2 falas) → Morno; uma fala só → nada; já classificada → nada; seco só anota; continuação nunca grava', async () => {
-  const dois = await roda({ falas: ['oi', 'quanto custa a consulta?'] });
+  const dois = await roda({ falas: ['oi', 'quanto custa a consulta?'], attrs: { queixa: 'dor lombar' } });
   assert.deepEqual(dois.chat.gravados.filter((g) => 'qualificacao' in g), [{ qualificacao: 'Morno' }]);
-  const um = await roda({ falas: ['oi'] });
+  const um = await roda({ falas: ['oi'], attrs: { queixa: 'dor lombar' } });
   assert.equal(um.chat.gravados.some((g) => 'qualificacao' in g), false);
   const ja = await roda({ falas: ['oi', 'quanto custa?'], attrs: { qualificacao: 'Frio' } });
   assert.equal(ja.chat.gravados.some((g) => 'qualificacao' in g), false);
-  const seco = await roda({ falas: ['oi', 'quanto custa?'], modo: 'seco' });
+  const seco = await roda({ falas: ['oi', 'quanto custa?'], modo: 'seco', attrs: { queixa: 'dor lombar' } });
   assert.equal(seco.chat.gravados.length, 0);
   assert.ok(seco.r!.acoes.some((a) => a.tool === 'registrar_qualificacao' && a.args.automatico === true && a.args.qualificacao === 'Morno'));
-  const cont = await roda({ falas: ['oi', 'quanto custa?'], continuacao: 'retome' });
+  const cont = await roda({ falas: ['oi', 'quanto custa?'], continuacao: 'retome', attrs: { queixa: 'dor lombar' } });
   assert.equal(cont.chat.gravados.some((g) => 'qualificacao' in g), false);
 });
 

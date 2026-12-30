@@ -18,6 +18,8 @@
  * Esta é a ÚNICA fonte dos critérios. Nada aqui reconhece fala do paciente por lista de palavras: os sinais são ESTRUTURAIS (agenda, ferramentas chamadas, etapa, quantas vezes ele escreveu)
  * e o julgamento de linguagem é do modelo, por ferramenta. O que o modelo traz é conferido contra o que o paciente escreveu (`nomeTemLastroNasFalas`: não reconhece, só impede invenção).
  *
+ *  5. 30/12 (regra do João, «pela vontade de marcar»): o Morno do sistema passou a exigir DOR (queixa no cartão, ou registrada nesta rodada): «falou 2 vezes» sozinho não é mais interesse.
+ *
  * Chave: `CHATWOOT_SOFIA_CAMPOS_DO_CARTAO=0` desliga tudo isto (as ferramentas novas recusam e a qualificação do sistema não grava). Padrão: ligado.
  */
 import { z } from 'zod';
@@ -27,6 +29,8 @@ import { texto, type PortaDoChatwoot } from './chatwoot-porta.js';
 import { nomeParaGravar, nomeTemLastroNasFalas, normalizarNome, numeroTemLastroNasFalas, queixaTemLastroNasFalas } from './chatwoot-nome-formato.js';
 import { NOTA_DO_NOME_DE_OUTRA_PESSOA, nomeProvisorio, podeGravarONome, anotarGravacaoDoNome, LIMITE_DE_GRAVACOES, type ControleDoNome, NOTA_DO_NOME } from './chatwoot-nome-do-paciente.js';
 import { soODigitado } from './chatwoot-leitura-de-anexo.js';
+import { valorNaoInformado } from './backfill-campos-regras.js';
+import { dorNaConversa, dorNoCartao } from '../agent/preco-depois-da-dor.js';
 import type { Estado } from './automacoes-estado.js';
 
 export const camposDoCartaoLigado = (env: NodeJS.ProcessEnv = process.env): boolean => String(env.CHATWOOT_SOFIA_CAMPOS_DO_CARTAO ?? '').trim() !== '0';
@@ -93,7 +97,7 @@ export const etapaQualifica = (etapa: string): boolean => ETAPAS_QUE_QUALIFICAM.
 const CATEGORIAS_DE_TRATAMENTO: ReadonlySet<string> = new Set(['Sessão', 'Retorno após tratamento']);
 
 /**
- * Com consulta marcada, a qualificação de agora deixa o sistema gravar «Quente»? Vazia ou «Morno» sim (o paciente falou 2 vezes → Morno do sistema; dias depois a atendente marca → Quente);
+ * Com consulta marcada, a qualificação de agora deixa o sistema gravar «Quente»? Vazia ou «Morno» sim (contou a dor e falou 2 vezes → Morno do sistema; dias depois a atendente marca → Quente);
  * «Frio» não (julgamento de quem esfriou: fica como está) e «Quente» já é. Mesma regra nos 4 caminhos: rodada da Sofia, agenda da franquia, «Cadastrar e agendar» e menu/quadro da equipe.
  */
 export const podeVirarQuenteComConsulta = (atual: unknown): boolean => ['', 'Morno'].includes(texto(atual));
@@ -117,11 +121,13 @@ export interface SinaisDaQualificacao {
   funilComercial: boolean;
   /** em quantos TURNOS o paciente falou (`turnosDoPaciente`): mensagens seguidas contam como uma */
   turnosDoPaciente: number;
+  /** há sinal de DOR (`temSinalDeDor`) */
+  temQueixa: boolean;
   /** o modelo chamou `registrar_qualificacao` ou moveu a conversa para Frio/Perdido NESTA rodada: o julgamento dele vale, o sistema não passa por cima */
   modeloDecidiuNoTurno: boolean;
 }
 
-/** Quantos turnos do paciente fazem uma conversa «Morno» (interessado, ainda com dúvida): um só pode ser o «oi» do anúncio (que chega em 2 mensagens seguidas). */
+/** Quantos turnos do paciente, JUNTO com a queixa, fazem uma conversa «Morno»: um só pode ser o texto pronto do anúncio (que já cita a dor e chega em 2 mensagens seguidas). */
 export const TURNOS_PARA_MORNO = 2;
 
 /** Quantas vezes o paciente FALOU na conversa: sequências de mensagens dele sem a clínica no meio contam uma vez só (o anúncio manda a frase pronta e um «oi» seguidos). */
@@ -135,13 +141,34 @@ export function turnosDoPaciente(falas: ReadonlyArray<{ role: 'user' | 'assistan
   return turnos;
 }
 
+/** A queixa diz alguma coisa? «Não informada», «Sem queixa», «—», «N/A»… não: os dois filtros que a casa já usa, o mesmo do cartão que a trava do valor lê (`dorNoCartao`). */
+const queixaDeVerdade = (queixa: string): boolean => !valorNaoInformado(queixa) && dorNoCartao({ queixa });
+
+/**
+ * O SINAL DE DOR do «Morno». Precisa de uma queixa de verdade (a do cartão ou uma aceita nesta rodada; `queixaDeVerdade`) que não venha SÓ do texto pronto do anúncio. A régua do que é
+ * «texto pronto» é a da trava do valor (`preco-depois-da-dor.ts`): tudo o que o paciente escreveu ANTES da 1ª resposta. Vale a queixa que não tem lastro nessa abertura (equipe, outra conversa),
+ * a que o paciente voltou a citar depois, ou um relato de sintoma depois (`dorNaConversa`). Quem só contou a dor na 1ª mensagem, mesmo sem anúncio, também não conta (erra para o VAZIO).
+ * Limite ao contrário: `falas` é a página lida. Em conversa longa, quando o texto do anúncio sai da página, a queixa que veio só dele perde o lastro na abertura, VOLTA a contar e vira Morno, como na main (erra para o MORNO).
+ */
+export function temSinalDeDor(queixas: ReadonlyArray<string | undefined>, falas: ReadonlyArray<{ role: 'user' | 'assistant'; content: string; digitado?: string }>): boolean {
+  const validas = queixas.filter((q): q is string => !!q && queixaDeVerdade(q));
+  if (!validas.length) return false;
+  const digitadas = soODigitado(falas);
+  const resposta = digitadas.findIndex((f) => f.role === 'assistant');
+  const abertura = resposta < 0 ? digitadas : digitadas.slice(0, resposta);
+  const depois = resposta < 0 ? [] : digitadas.slice(resposta + 1);
+  if (validas.some((q) => !queixaTemLastroNasFalas(q, abertura) || queixaTemLastroNasFalas(q, depois))) return true;
+  const emFalas = digitadas.map((f) => ({ papel: f.role === 'user' ? ('paciente' as const) : ('ia' as const), texto: f.content }));
+  return dorNaConversa(emFalas, emFalas.length);
+}
+
 /**
  * A qualificação que o SISTEMA grava ao fim da rodada (null = não mexe). Critérios, em ordem:
  *  0. fora do funil comercial aberto (Sessão, Tratamento, Compareceu, Pós-consulta, Fechou, Frio, Perdido) → nada;
  *  1. o modelo decidiu nesta rodada → o sistema não mexe (o julgamento dele vale; sem briga entre dois escritores);
  *  2. consulta marcada (de pé, ou etapa Agendado/Confirmado) → «Quente» se a qualificação está VAZIA ou «Morno» (o Morno de antes de marcar não pode impedir o Quente); «Frio» e «Quente» ficam (nunca esfria);
  *  3. a Sofia consultou horários nesta rodada (e a ferramenta devolveu horários) → «Quente», só se está VAZIA (o «Morno» que a equipe ou o modelo pôs não sobe sozinho);
- *  4. o paciente falou em `TURNOS_PARA_MORNO` turnos ou mais e a qualificação está vazia → «Morno».
+ *  4. há queixa (`temQueixa`), o paciente falou em `TURNOS_PARA_MORNO` turnos ou mais e a qualificação está vazia → «Morno». Sem dor, fica VAZIA.
  * «Frio» NÃO sai do sistema: é julgamento do modelo (`mover_etapa` Frio/Perdido ou `registrar_qualificacao`). Só PREENCHE VAZIO: nunca desce, nunca sobe o que alguém pôs e nunca regrava: o ciclo seguinte sem fato novo não grava nada.
  */
 export function qualificacaoDoTurno(s: SinaisDaQualificacao): { valor: Temperatura; porque: string } | null {
@@ -151,7 +178,7 @@ export function qualificacaoDoTurno(s: SinaisDaQualificacao): { valor: Temperatu
   if (podeVirarQuenteComConsulta(s.atual) && (s.consultaMarcada || ETAPAS_DE_CONSULTA_MARCADA.has(s.etapa))) return { valor: 'Quente', porque: 'consulta marcada' };
   if (s.atual) return null; // já classificada (equipe, modelo ou sistema): as outras regras só preenchem vazio
   if (s.consultouHorarios) return { valor: 'Quente', porque: 'consultou horários' };
-  if (s.turnosDoPaciente >= TURNOS_PARA_MORNO) return { valor: 'Morno', porque: 'conversou' };
+  if (s.temQueixa && s.turnosDoPaciente >= TURNOS_PARA_MORNO) return { valor: 'Morno', porque: 'tem dor e conversou' };
   return null;
 }
 
@@ -216,6 +243,8 @@ export interface ContextoDasFerramentasDoCartao {
   controleDoNome: ControleDoNome;
   /** anota a decisão do «só no papel» da chave do nome */
   anotarSimulacao: (valor: string) => void;
+  /** a ferramenta de dados ACEITOU uma queixa (com lastro nas falas), mesmo no seco: é o sinal de dor da qualificação desta rodada */
+  aoAceitarQueixa?: (queixa: string) => void;
   /** a cidade do paciente já é sabida (cartão, contato ou cadastro antigo): a descrição da ferramenta volta ao texto de sempre (sem a exceção da pergunta) */
   cidadeSabida?: boolean;
 }
@@ -308,6 +337,7 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
         if (v && queixaTemLastroNasFalas(v, falas)) {
           daConversa.queixa = v;
           gravar.push(`queixa «${v}»`);
+          if (queixaDeVerdade(v)) c.aoAceitarQueixa?.(v);
         } else if (v) recusas.push('queixa: o paciente não escreveu isso');
       }
       if (!gravar.length) return `NADA REGISTRADO — ${recusas.join('; ')}.`;
