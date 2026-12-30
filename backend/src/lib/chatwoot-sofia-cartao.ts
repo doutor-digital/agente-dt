@@ -18,6 +18,9 @@
  * Esta é a ÚNICA fonte dos critérios. Nada aqui reconhece fala do paciente por lista de palavras: os sinais são ESTRUTURAIS (agenda, ferramentas chamadas, etapa, quantas vezes ele escreveu)
  * e o julgamento de linguagem é do modelo, por ferramenta. O que o modelo traz é conferido contra o que o paciente escreveu (`nomeTemLastroNasFalas`: não reconhece, só impede invenção).
  *
+ *  5. 30/12 (regra do João, «pela vontade de marcar»): a Qualificação tem 3 valores, escritos em `REGRA_DA_QUALIFICACAO`. O Morno do sistema passou a exigir DOR (queixa no cartão, ou registrada
+ *     nesta rodada): «falou 2 vezes» sozinho não é mais interesse. «Sumiu» (parte do Frio dele) NÃO é automático.
+ *
  * Chave: `CHATWOOT_SOFIA_CAMPOS_DO_CARTAO=0` desliga tudo isto (as ferramentas novas recusam e a qualificação do sistema não grava). Padrão: ligado.
  */
 import { z } from 'zod';
@@ -79,6 +82,10 @@ export function consultaDePe(attrs: Record<string, unknown> | null | undefined, 
 
 export type Temperatura = 'Quente' | 'Morno' | 'Frio';
 
+/** A regra do João (30/12/2026), o mesmo texto para a ferramenta `registrar_qualificacao` e para o preâmbulo: duas redações da mesma regra divergem. */
+export const REGRA_DA_QUALIFICACAO =
+  'Quente = pediu horário, aceitou agendar, ou perguntou preço E dia; Morno = tem dor e interesse, mas está indeciso; Frio = só curiosidade, sem dor. Não ter contado a dor AINDA não é «sem dor»: na dúvida, não marque Frio.';
+
 /** Etapas em que a conversa já é de quem marcou: a qualificação, se vazia, é Quente. */
 const ETAPAS_DE_CONSULTA_MARCADA: ReadonlySet<string> = new Set(['Agendado', 'Confirmado']);
 
@@ -93,7 +100,7 @@ export const etapaQualifica = (etapa: string): boolean => ETAPAS_QUE_QUALIFICAM.
 const CATEGORIAS_DE_TRATAMENTO: ReadonlySet<string> = new Set(['Sessão', 'Retorno após tratamento']);
 
 /**
- * Com consulta marcada, a qualificação de agora deixa o sistema gravar «Quente»? Vazia ou «Morno» sim (o paciente falou 2 vezes → Morno do sistema; dias depois a atendente marca → Quente);
+ * Com consulta marcada, a qualificação de agora deixa o sistema gravar «Quente»? Vazia ou «Morno» sim (contou a dor e falou 2 vezes → Morno do sistema; dias depois a atendente marca → Quente);
  * «Frio» não (julgamento de quem esfriou: fica como está) e «Quente» já é. Mesma regra nos 4 caminhos: rodada da Sofia, agenda da franquia, «Cadastrar e agendar» e menu/quadro da equipe.
  */
 export const podeVirarQuenteComConsulta = (atual: unknown): boolean => ['', 'Morno'].includes(texto(atual));
@@ -117,11 +124,13 @@ export interface SinaisDaQualificacao {
   funilComercial: boolean;
   /** em quantos TURNOS o paciente falou (`turnosDoPaciente`): mensagens seguidas contam como uma */
   turnosDoPaciente: number;
+  /** há sinal de DOR: a queixa já está no cartão, ou `registrar_dados_do_paciente` aceitou uma nesta rodada (sinal da ferramenta, não leitura de fala) */
+  temQueixa: boolean;
   /** o modelo chamou `registrar_qualificacao` ou moveu a conversa para Frio/Perdido NESTA rodada: o julgamento dele vale, o sistema não passa por cima */
   modeloDecidiuNoTurno: boolean;
 }
 
-/** Quantos turnos do paciente fazem uma conversa «Morno» (interessado, ainda com dúvida): um só pode ser o «oi» do anúncio (que chega em 2 mensagens seguidas). */
+/** Quantos turnos do paciente, JUNTO com a queixa, fazem uma conversa «Morno»: um só pode ser o texto pronto do anúncio (que já cita a dor e chega em 2 mensagens seguidas). */
 export const TURNOS_PARA_MORNO = 2;
 
 /** Quantas vezes o paciente FALOU na conversa: sequências de mensagens dele sem a clínica no meio contam uma vez só (o anúncio manda a frase pronta e um «oi» seguidos). */
@@ -141,7 +150,7 @@ export function turnosDoPaciente(falas: ReadonlyArray<{ role: 'user' | 'assistan
  *  1. o modelo decidiu nesta rodada → o sistema não mexe (o julgamento dele vale; sem briga entre dois escritores);
  *  2. consulta marcada (de pé, ou etapa Agendado/Confirmado) → «Quente» se a qualificação está VAZIA ou «Morno» (o Morno de antes de marcar não pode impedir o Quente); «Frio» e «Quente» ficam (nunca esfria);
  *  3. a Sofia consultou horários nesta rodada (e a ferramenta devolveu horários) → «Quente», só se está VAZIA (o «Morno» que a equipe ou o modelo pôs não sobe sozinho);
- *  4. o paciente falou em `TURNOS_PARA_MORNO` turnos ou mais e a qualificação está vazia → «Morno».
+ *  4. há queixa (`temQueixa`), o paciente falou em `TURNOS_PARA_MORNO` turnos ou mais e a qualificação está vazia → «Morno». Sem dor, fica VAZIA.
  * «Frio» NÃO sai do sistema: é julgamento do modelo (`mover_etapa` Frio/Perdido ou `registrar_qualificacao`). Só PREENCHE VAZIO: nunca desce, nunca sobe o que alguém pôs e nunca regrava: o ciclo seguinte sem fato novo não grava nada.
  */
 export function qualificacaoDoTurno(s: SinaisDaQualificacao): { valor: Temperatura; porque: string } | null {
@@ -151,7 +160,7 @@ export function qualificacaoDoTurno(s: SinaisDaQualificacao): { valor: Temperatu
   if (podeVirarQuenteComConsulta(s.atual) && (s.consultaMarcada || ETAPAS_DE_CONSULTA_MARCADA.has(s.etapa))) return { valor: 'Quente', porque: 'consulta marcada' };
   if (s.atual) return null; // já classificada (equipe, modelo ou sistema): as outras regras só preenchem vazio
   if (s.consultouHorarios) return { valor: 'Quente', porque: 'consultou horários' };
-  if (s.turnosDoPaciente >= TURNOS_PARA_MORNO) return { valor: 'Morno', porque: 'conversou' };
+  if (s.temQueixa && s.turnosDoPaciente >= TURNOS_PARA_MORNO) return { valor: 'Morno', porque: 'tem dor e conversou' };
   return null;
 }
 
@@ -190,7 +199,7 @@ export function orientacaoDoCartao(env: NodeJS.ProcessEnv = process.env, o: { ci
   const linhas = [
     '- CARTÃO (sem avisar o paciente e sem perguntar só para preencher): quando o paciente contar a cidade, a idade ou a queixa, chame registrar_dados_do_paciente NA MESMA VOLTA em que responde, assim que ele disser ONDE dói ou o diagnóstico (não deixe para a próxima mensagem; a queixa em até 12 palavras, como «dor lombar há 2 meses»; não registre queixa vaga, só «dor»: a queixa gravada não é trocada depois). Quando o paciente disser o nome (ou quem escreve disser o nome do paciente), chame registrar_nome_do_paciente; se quem escreve é outra pessoa (mãe, filho, esposa), o nome é o do PACIENTE, não o de quem escreve (quem_escreve = outra_pessoa; o sistema só deixa uma nota para a equipe, o contato não muda). Nunca invente nem complete um nome.',
     ...(perguntaDaCidadeLigada(env) ? [!o.cidadeSabida ? ORIENTACAO_DA_CIDADE : o.cidadeDoCartao ? CIDADE_JA_NO_CARTAO(o.cidadeDoCartao) : ''] : []).filter(Boolean),
-    '- QUALIFICAÇÃO: o sistema já marca Quente/Morno sozinho pelo que aconteceu na conversa; chame registrar_qualificacao só quando o seu julgamento for diferente (por exemplo, o paciente disse que não tem interesse agora = Frio). Quem tem consulta marcada é Quente.',
+    `- QUALIFICAÇÃO (pela vontade de marcar, só 3 valores): ${REGRA_DA_QUALIFICACAO} O sistema marca sozinho Quente (consultou horários ou marcou) e Morno (queixa registrada e conversou). Chame registrar_qualificacao quando o seu julgamento for diferente, e «Quente» na MESMA VOLTA em que ele pedir horário, aceitar agendar ou perguntar preço e dia (o sistema não sobe um Morno sozinho). Quem tem consulta marcada é Quente.`,
     retornoDaSofiaLigado(env)
       ? '- PACIENTE QUE ADIOU («só em janeiro», «daqui uns 90 dias», «depois das festas») e não tem consulta marcada: mover_etapa «Frio» com o motivo_nao_agendamento mais próximo da lista, retomar_em = a data de volta (AAAA-MM-DD, depois de hoje) e motivo_espera (da lista de esperas: um motivo específico SÓ se o paciente disse isso, porque a mensagem da régua afirma a ele «você me disse que…»; senão, ou na dúvida, «Outro», que não manda mensagem). Não prometa ao paciente data nem ligação. Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.'
       : '- Quem tem consulta marcada não vai para Frio nem Perdido: se quer adiar, remarque ou cancele a consulta antes, com a confirmação dele.',
@@ -216,6 +225,8 @@ export interface ContextoDasFerramentasDoCartao {
   controleDoNome: ControleDoNome;
   /** anota a decisão do «só no papel» da chave do nome */
   anotarSimulacao: (valor: string) => void;
+  /** a ferramenta de dados ACEITOU uma queixa (com lastro nas falas), mesmo no seco: é o sinal de dor da qualificação desta rodada */
+  aoAceitarQueixa?: () => void;
   /** a cidade do paciente já é sabida (cartão, contato ou cadastro antigo): a descrição da ferramenta volta ao texto de sempre (sem a exceção da pergunta) */
   cidadeSabida?: boolean;
 }
@@ -308,6 +319,7 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
         if (v && queixaTemLastroNasFalas(v, falas)) {
           daConversa.queixa = v;
           gravar.push(`queixa «${v}»`);
+          c.aoAceitarQueixa?.();
         } else if (v) recusas.push('queixa: o paciente não escreveu isso');
       }
       if (!gravar.length) return `NADA REGISTRADO — ${recusas.join('; ')}.`;
