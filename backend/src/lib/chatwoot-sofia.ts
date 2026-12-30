@@ -80,7 +80,7 @@ import { RASTRO_NULO, type AbrirRastro, type RastroDoTurno } from './chatwoot-ra
 import type { ColetorDoContexto } from './registro-do-contexto.js';
 import { ID_NOME_NO_CONTATO, LIMITE_DE_GRAVACOES, NOTA_DO_NOME, anotarGravacaoDoNome, decidirNomeDoContato, nomeProvisorio, novoControleDoNome, podeGravarONome } from './chatwoot-nome-do-paciente.js';
 import { automacaoNaCaixa, contaDaCaixa } from './chatwoot-unidades.js';
-import { camposDoCartaoLigado, consultaDePe, ehDoFunilComercial, espelharDoContatoNaConversa, orientacaoDoCartao, contradizConsulta, ferramentasDoCartao, motivoDaLista, qualificacaoDoTurno, retornoDaSofiaLigado, temSinalDeDor, turnosDoPaciente, validarRetorno, type ContextoDasFerramentasDoCartao } from './chatwoot-sofia-cartao.js';
+import { camposDoCartaoLigado, consultaDePe, ehDoFunilComercial, espelharDoContatoNaConversa, orientacaoDoCartao, contradizConsulta, ferramentasDoCartao, motivoDaLista, qualificacaoDoTurno, REGRA_DA_QUALIFICACAO, retornoDaSofiaLigado, temSinalDeDor, turnosDoPaciente, validarRetorno, type ContextoDasFerramentasDoCartao } from './chatwoot-sofia-cartao.js';
 import { contarRotulos, semRotulosDaEquipe, temConteudo } from './chatwoot-rotulos-da-equipe.js';
 import { carregarRede, ehDoutorHernia, type UnidadeDaRede } from '../agent/rede-doutor-hernia.js';
 import { deveGarantirDepoisDoGuardrail } from '../agent/preco-depois-da-dor.js';
@@ -661,7 +661,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
   const registrar_qualificacao = new DynamicStructuredTool({
     name: 'registrar_qualificacao',
     description:
-      'Registra o quanto o paciente está pronto para marcar: Quente (quer marcar), Morno (interessado, ainda com dúvida) ou Frio (sem interesse agora). O sistema já registra sozinho a cada resposta pelo que aconteceu na conversa (marcou consulta, pediu horários, conversou); chame esta quando o SEU julgamento for diferente. Quem tem consulta marcada é Quente e não esfria.',
+      `Registra o quanto o paciente está pronto para marcar: ${REGRA_DA_QUALIFICACAO} O sistema já registra sozinho a cada resposta pelo que aconteceu na conversa (marcou consulta, pediu horários, contou a dor e conversou); chame esta quando o SEU julgamento for diferente. Quem tem consulta marcada é Quente e não esfria.`,
     schema: z.object({ qualificacao: z.enum(['Quente', 'Morno', 'Frio']) }),
     func: async ({ qualificacao }: { qualificacao: string }) => {
       if (!(await chat.valoresDoAtributo('qualificacao')).includes(qualificacao)) return `RECUSADO: a qualificação «${qualificacao}» não existe neste Chatwoot.`;
@@ -771,7 +771,7 @@ Você está respondendo uma conversa REAL de WhatsApp da ${a.unitNome}, que cheg
 ${a.telefone ? `O telefone do paciente (o WhatsApp desta conversa) é ${a.telefone}: use este em buscar_paciente e cadastrar_paciente, a menos que ele diga outro.` : ''}
 Ferramentas deste canal: consultar_horarios, buscar_paciente, cadastrar_paciente, agendar_consulta, remarcar_consulta, cancelar_consulta, gerar_sinal_pix (se a unidade usa sinal), aplicar_tag, mover_etapa, ${camposDoCartaoLigado() ? 'registrar_qualificacao, registrar_dados_do_paciente, registrar_nome_do_paciente e pausar_ia' : 'registrar_qualificacao e pausar_ia'}. Não existe ferramenta de título do lead nem de outros campos do cartão.
 ${orientacaoDoCartao(process.env, { cidadeSabida: a.cidadeSabida, cidadeDoCartao: a.cidadeDoCartao }) ? `${orientacaoDoCartao(process.env, { cidadeSabida: a.cidadeSabida, cidadeDoCartao: a.cidadeDoCartao })}\n` : ''}- Não escreva a linha [[botoes: …]]: aqui não há botões. Ofereça as opções no próprio texto, em frase curta.
-- A etapa «Agendado» e a data da consulta são gravadas sozinhas quando agendar_consulta dá certo. Para passar o paciente à equipe use pausar_ia.
+- ETAPA: o sistema leva a conversa de «Novo lead» para «Sofia qualifica» na sua 1ª resposta e para «Agendado» SÓ quando agendar_consulta dá certo (data e hora confirmadas pelo paciente), gravando a data da consulta. «Compareceu» e «Fechou» são da agenda da clínica e da equipe. Para passar o paciente à equipe use pausar_ia.
 ${a.leituraDeAnexo ? `${AVISO_DA_LEITURA}\n` : ''}${a.resgate ? `- RESGATE: esta conversa foi dada como «Perdido»${a.resgate.motivo ? ` (motivo registrado: ${a.resgate.motivo})` : ''} e o paciente VOLTOU a escrever. Não recomece do zero nem repita a abertura: leia a conversa, reconheça que ele voltou e retome de onde parou, sem cobrar nem lembrar que ele sumiu. Se ele disser que não quer, respeite e encerre sem insistir. Se ele quer marcar, conduza normalmente.\n` : ''}${a.continuacao ? '- Esta é uma mensagem que o SISTEMA vai enviar ao paciente depois de você escrever: devolva só o texto dela, sem ferramentas que gravam.' : a.modo === 'seco' ? '- MODO DE OBSERVAÇÃO: as ferramentas que gravam estão simuladas; a sua mensagem NÃO chega ao paciente. Aja exatamente como agiria de verdade.' : '- Sua mensagem vai direto ao paciente, e as ferramentas gravam de verdade.'}${a.continuacao ? `
 - CONTINUAÇÃO (pedido do sistema, não do paciente): ${a.continuacao}` : ''}${a.contexto ? `\n\n${a.contexto}` : ''}${a.jaRespondido ? `\n\n${a.jaRespondido}` : ''}`;
 }
