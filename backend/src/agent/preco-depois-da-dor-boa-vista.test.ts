@@ -29,7 +29,7 @@ import { renderRoteiroDeConversa, roteiroDeConversaDaUnidade, TROCAS_DO_ROTEIRO_
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
 import { regrasDeCondutaNoPreambulo } from '../lib/chatwoot-sofia-conduta.js';
 import { FERRAMENTAS_DO_CHATWOOT } from '../lib/chatwoot-sofia.js';
-import { textoDaEtapaNoPrompt } from './etapa-da-conversa.js';
+import { proximoPassoDoJeito, textoDaEtapaNoPrompt } from './etapa-da-conversa.js';
 import { renderPrecoInsistido } from './preco-insistido.js';
 import type { Fala } from './repeticao.js';
 
@@ -255,7 +255,14 @@ test('Boa Vista, quem insiste no valor sem ter contado a dor: valor + vaga com o
   const b = renderPrecoInsistido(falas, { frase: fraseDoValorDaConsulta(unidadeBoaVista()), doisHorarios: true, taxaObrigatoria: true });
   assert.match(b, /DOIS horários reais/);
   assert.match(b, /NÃO pergunte dela/);
-  assert.match(b, /sinal de alerta/);
+  assert.match(b, /vai SÓ essa pergunta, sem horário nem Pix/);
+  assert.match(b, /não ofereça horários de novo/);
+  // o bloco da etapa, que fecha o prompt, libera a vaga nas mesmas exceções (e só com a taxa)
+  for (const etapa of ['acolher', 'qualificar'] as const) {
+    const com = proximoPassoDoJeito(etapa, { ...CONVERSA_PADRAO, valorEHorario: true, taxaObrigatoria: true }) ?? '';
+    assert.match(com, /NÃO pergunte da dor: depois do valor vão os DOIS horários/, etapa);
+    assert.doesNotMatch(proximoPassoDoJeito(etapa, { ...CONVERSA_PADRAO, valorEHorario: true }) ?? '', /NÃO pergunte da dor: depois do valor/, etapa);
+  }
   assert.doesNotMatch(b, /UMA pergunta curta sobre a dor/);
   // sem a taxa (as da Suzanne) o bloco não muda
   assert.match(renderPrecoInsistido(falas, { frase: 'R$ 350', doisHorarios: true }), /UMA pergunta curta sobre a dor, se você ainda não sabe/);
