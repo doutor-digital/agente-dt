@@ -37,7 +37,7 @@ import { ehNaoLead } from './nao-lead.js';
 import { ehNumeroInterno } from './numeros-internos.js';
 import { fichaEmTratamento } from './chatwoot-paciente-em-tratamento.js';
 import type { FalaDaConversa } from './sugestao-motivo.js';
-import { decidirCartao, instrucaoDoOrganiza, lerResposta, temCampoVazio, ESPERA_A_VARREDURA_FINAL, type Achado, type Decisao } from './chatwoot-organiza-cartao-regras.js';
+import { decidirCartao, instrucaoDoOrganiza, lerResposta, temCampoVazio, SERIA_FRIO, type Achado, type Decisao } from './chatwoot-organiza-cartao-regras.js';
 
 export const ID_ORGANIZA_CARTAO = 'chatwoot-organiza-cartao';
 /** Fora das unidades do catálogo (`soNasUnidades`) é sempre desligado, mesmo que o `.env` ou uma linha velha digam outra coisa. */
@@ -54,7 +54,6 @@ const VALIDADE_DA_LISTA_MS = 7 * 60_000;
 const MAX_PAGINAS_DE_MENSAGENS = 5;
 const FALHAS_QUE_ENCERRAM = 3;
 const RECUO_MS = 30 * 60_000;
-const SILENCIO_PARA_FRIO_MS = 3 * 3_600_000;
 /** quem parou por isto é relido na rodada seguinte, mesmo sem mensagem nova */
 export const ATIVIDADE_NOVA = 'houve atividade na conversa enquanto a IA lia';
 
@@ -164,8 +163,7 @@ export async function organizarUnidade(unit: Unit, rodada: Rodada, p: Portas): P
     const caixa = Number(c.inbox_id);
     const meus = meusDe(id);
     const ultimo = meus[0];
-    const esperavaAFinal = final && ultimo?.motivoPulo === ESPERA_A_VARREDURA_FINAL;
-    const mesmoModo = !!ultimo && ultimo.modo === modo && ultimo.resultado !== 'erro' && ultimo.motivoPulo !== ATIVIDADE_NOVA && !esperavaAFinal;
+    const mesmoModo = !!ultimo && ultimo.modo === modo && ultimo.resultado !== 'erro' && ultimo.motivoPulo !== ATIVIDADE_NOVA;
     // nada novo desde a última leitura (gravar atributo não mexe em `last_activity_at`)
     if (mesmoModo && ultimo.ultimaMsgEm && atividadeMs(c) <= ultimo.ultimaMsgEm.getTime()) continue;
     if (meus.filter((r) => r.modelo && r.criadoEm >= inicioDoDia).length >= MAX_IA_CARTAO_DIA) continue;
@@ -182,9 +180,7 @@ export async function organizarUnidade(unit: Unit, rodada: Rodada, p: Portas): P
       const ultimaMsgId = String(mensagens.filter((m) => m?.private !== true && (Number(m?.message_type) === 0 || Number(m?.message_type) === 1)).at(-1)?.id ?? 'vazia');
       // a atividade era de outra coisa (etiqueta, atribuição) ou o paciente não escreveu nada: sem IA
       if ((mesmoModo && ultimo.ultimaMsgId === ultimaMsgId) || !falas.some((f) => f.autor === 'PACIENTE')) {
-        // a espera pela varredura final não pode se perder numa releitura sem mensagem nova
-        const esperando = ultimo?.ultimaMsgId === ultimaMsgId && ultimo.motivoPulo === ESPERA_A_VARREDURA_FINAL;
-        await p.diario.gravar(linha(unit, c, { ...base, resultado: 'sem_mudanca', ultimaMsgId, motivoPulo: esperando ? ESPERA_A_VARREDURA_FINAL : null }));
+        await p.diario.gravar(linha(unit, c, { ...base, resultado: 'sem_mudanca', ultimaMsgId }));
         continue;
       }
       const lida = papeis(c)!;
@@ -214,10 +210,12 @@ export async function organizarUnidade(unit: Unit, rodada: Rodada, p: Portas): P
       }
       const decidir = (conversa: any) => {
         const l = papeis(conversa)!;
-        return decidirCartao({ falas, leitura, attrs: l.attrs, contato: contatoDe(conversa), fichaEmTratamento: fichaEmTratamento(contatoDe(conversa)), hoje: dataLocalISO(agora, tz), podeFrio: final && agora.getTime() - lidaAte >= SILENCIO_PARA_FRIO_MS });
+        return decidirCartao({ falas, leitura, attrs: l.attrs, contato: contatoDe(conversa), fichaEmTratamento: fichaEmTratamento(contatoDe(conversa)), hoje: dataLocalISO(agora, tz) });
       };
       let d = decidir(c);
-      const motivoPulo = d.pulos.find((x) => x.porque === ESPERA_A_VARREDURA_FINAL)?.porque ?? d.pulos[0]?.porque ?? null;
+      const frio = d.pulos.find((x) => x.porque === SERIA_FRIO);
+      const motivoPulo = frio?.porque ?? d.pulos[0]?.porque ?? null;
+      if (seco && frio) p.simular(unit, ID_ORGANIZA_CARTAO, { leadId: id, acao: 'pularia', alvo: 'qualificacao', valor: 'Frio', noCartao: null, deEtapa: texto(c.custom_attributes?.etapa) || null, motivo: `${SERIA_FRIO}: «${frio.trecho}»` });
       if (!d.achados.length) {
         await p.diario.gravar(linha(unit, c, { ...chamada, resultado: 'sem_mudanca', motivoPulo, plano: planoDoDiario(d) }));
         continue;

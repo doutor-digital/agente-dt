@@ -5,7 +5,8 @@
  * Só preenche campo VAZIO da conversa: cidade, idade, queixa e qualificacao. Nada de etapa, etiqueta, mensagem ou pausa.
  *
  * QUALIFICAÇÃO (regra do João, 30/12): Quente = pediu horário, aceitou agendar, ou perguntou preço E dia; Morno = tem dor e interesse, indeciso;
- * Frio = só curiosidade, sem dor. «Sumiu» = Frio fica fora daqui.
+ * Frio = só curiosidade, sem dor — NÃO é gravado
+ * (`podeVirarQuenteComConsulta` não sobe Frio para Quente): vira o pulo «seria Frio» no diário e no «só no papel». «Sumiu» = Frio fica fora daqui.
  * A `qualificacaoDoTurno` (chatwoot-sofia-cartao.ts) tem outra regra (turnos e consulta de horários) e está sendo mexida no #921: CONVERGIR as duas depois.
  *
  * O TEXTO PRONTO DO ANÚNCIO («Olá! Tenho hérnia de disco e gostaria de agendar uma consulta!») não prova dor, queixa nem intenção: vale a mesma regra
@@ -37,10 +38,11 @@ export interface Achado {
 
 export interface Decisao {
   achados: Achado[];
-  pulos: Array<{ oQue: string; porque: string }>;
+  pulos: Array<{ oQue: string; porque: string; trecho?: string }>;
 }
 
-export const ESPERA_A_VARREDURA_FINAL = 'Frio só é gravado na varredura do fim do expediente';
+export const SERIA_FRIO = 'seria Frio (não gravado: Frio não sobe para Quente, nem com consulta marcada)';
+export const SEM_RELATO = 'não há relato de sintoma: sem Morno';
 
 export function instrucaoDoOrganiza(): string {
   return [
@@ -113,6 +115,8 @@ function formaDeIdade(idade: number, frase: string): boolean {
   const t = normalizarTexto(frase);
   const n = `${idade}`;
   if (new RegExp(`^${n}( anos)?$`).test(t)) return true;
+  // duração, não idade: «tenho 15 anos sofrendo», «… anos assim», «… anos e meio»
+  if (new RegExp(`(^| )${n} anos (sofrendo|assim|convivendo|e meio|e pouco|com dor|de dor)( |$)`).test(t)) return false;
   if (new RegExp(`(^| )(${n} anos de idade|(minha |a )?idade( e)? ${n})( |$)`).test(t)) return true;
   const quem = '(tenho|fiz|completei|(mae|pai|esposa|esposo|marido|filho|filha|ela|ele) (tem|fez))';
   return new RegExp(`(^| )${quem} ${n} anos(?! (de|com|que|dessa|desse|nessa|nesse))( |$)`).test(t);
@@ -121,7 +125,7 @@ function formaDeIdade(idade: number, frase: string): boolean {
 function idadeProvada(e: Extras, falas: readonly FalaDaConversa[]): { idade: number; trecho: string } | null {
   const idade = Number(e.idade);
   const trecho = prova(e.trecho_idade, falas);
-  if (!trecho || !Number.isInteger(idade) || idade < 1 || idade > 120) return null;
+  if (!trecho || !Number.isInteger(idade) || idade < 12 || idade > 110) return null;
   const alvo = normalizarTexto(trecho);
   const frases = falas.filter((f) => f.autor === 'PACIENTE').flatMap((f) => f.texto.split(/[\n,.;!?]+/));
   return frases.some((x) => ` ${normalizarTexto(x)} `.includes(` ${alvo} `) && formaDeIdade(idade, x)) ? { idade, trecho } : null;
@@ -138,8 +142,6 @@ export interface Entrada {
   contato: Record<string, unknown>;
   fichaEmTratamento: boolean;
   hoje: string;
-  /** varredura do fim do expediente E conversa parada há horas: só então o Frio (que depois não sobe sozinho) pode ser gravado */
-  podeFrio: boolean;
 }
 
 const vazio = (v: unknown): boolean => texto(v) === '';
@@ -178,11 +180,12 @@ function qualificar(e: Entrada, d: Decisao): void {
 
   const relato = relatos(depois)[0];
   if (fatos.dorTratada !== 'nao' && relato) return void por('Morno', 'contou a dor e segue indeciso', relato.slice(0, 160));
+  // a IA vê dor mas o detector não vê relato (ex.: «lombar»): fica vazio, e o pulo deixa medir quantas são
+  if (fatos.dorTratada === 'sim') return void d.pulos.push({ oQue: 'qualificacao', porque: SEM_RELATO });
   const curiosidade = sim(x.so_curiosidade, x.trecho_curiosidade);
   // «nao» em dor_tratada é dor que a clínica não trata (há dor): não é o Frio da regra
   if (!curiosidade || fatos.dorTratada !== 'nao_sei' || depois.some((f) => f.autor === 'PACIENTE' && relatouSintoma(f.texto))) return;
-  if (!e.podeFrio) return void d.pulos.push({ oQue: 'qualificacao', porque: ESPERA_A_VARREDURA_FINAL });
-  por('Frio', 'só curiosidade, sem dor', curiosidade);
+  d.pulos.push({ oQue: 'qualificacao', porque: SERIA_FRIO, trecho: curiosidade });
 }
 
 /**

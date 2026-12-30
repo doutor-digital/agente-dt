@@ -2,7 +2,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
-import { decidirCartao, lerResposta, oQueDesfazer, ESPERA_A_VARREDURA_FINAL, type Entrada } from './chatwoot-organiza-cartao-regras.js';
+import { decidirCartao, lerResposta, oQueDesfazer, SERIA_FRIO, SEM_RELATO, type Entrada } from './chatwoot-organiza-cartao-regras.js';
 import { organizarUnidade, motivoParaNaoTocar, gravarNaConversa, ATIVIDADE_NOVA, estadoDoOrganiza, _zerarRecuoDoOrganizaParaTeste, ID_ORGANIZA_CARTAO, type Portas } from './chatwoot-organiza-cartao.js';
 import { estadoDoAmbiente } from './automacoes-estado.js';
 import { eventosAlcancados } from './chatwoot-capi.js';
@@ -19,7 +19,7 @@ const C = (texto: string): FalaDaConversa => ({ autor: 'EQUIPE', texto });
 
 const leitura = (o: Record<string, unknown>) => lerResposta(JSON.stringify(o))!;
 const decidir = (falas: FalaDaConversa[], o: Record<string, unknown>, mais: Partial<Entrada> = {}) =>
-  decidirCartao({ falas, leitura: leitura(o), attrs: {}, contato: {}, fichaEmTratamento: false, hoje: '2026-12-30', podeFrio: false, ...mais });
+  decidirCartao({ falas, leitura: leitura(o), attrs: {}, contato: {}, fichaEmTratamento: false, hoje: '2026-12-30', ...mais });
 const valores = (d: ReturnType<typeof decidirCartao>) => Object.fromEntries(d.achados.map((a) => [a.campo, a.valor]));
 
 test('o texto pronto do anúncio não prova dor, queixa nem pedido de horário', () => {
@@ -80,12 +80,12 @@ test('pergunta não é queixa (senão a trava do preço libera o valor na 1ª pe
   assert.equal(valores(d).queixa, 'hérnia de disco');
 });
 
-test('o Frio que espera a varredura final sobrevive a uma etiqueta posta no meio', async () => {
-  const espera = { unitId: 'u1', kommoLeadId: 7, modo: 'ligado', rodada: 'durante', criadoEm: new Date(AGORA.getTime() - 3_600_000), ultimaMsgId: '3', ultimaMsgEm: new Date(AGORA.getTime() - 20 * 3_600_000), motivoPulo: ESPERA_A_VARREDURA_FINAL, resultado: 'sem_mudanca', modelo: 'm' } as unknown as Registro;
-  const m = mundo('ligado', { registros: [espera] });
-  await organizarUnidade(UNIT, 'durante', m.p);
-  assert.equal(m.registros.at(-1)!.motivoPulo, ESPERA_A_VARREDURA_FINAL);
-  assert.equal(m.chamadas(), 0);
+test('idade: duração não é idade, e fora de 12 a 110 não entra', () => {
+  const idade = (fala: string, n: number) => valores(decidir([C('oi'), P(fala)], { idade: n, trecho_idade: fala })).idade;
+  for (const [fala, n] of [['tenho 10 anos sofrendo', 10], ['tenho 5 anos assim', 5], ['tenho 2 anos e meio com dor', 2], ['tenho 15 anos sofrendo', 15], ['tenho 20 anos assim', 20], ['tenho 13 anos e meio com dor', 13], ['11 anos', 11]] as const) {
+    assert.equal(idade(fala, n), undefined, fala);
+  }
+  for (const fala of ['tenho 45 anos', '45 anos']) assert.equal(idade(fala, 45), 45, fala);
 });
 
 test('«Não informada» não é queixa', () => {
@@ -112,16 +112,21 @@ test('recusa, consulta marcada, etapa fechada e tratamento não recebem qualific
   assert.equal(valores(decidir(falas, dor, { fichaEmTratamento: true })).qualificacao, undefined);
 });
 
-test('Frio: só curiosidade sem dor, e só na varredura final', () => {
+test('Frio: só curiosidade sem dor nunca é gravado, fica «seria Frio»', () => {
   const falas = [P(ANUNCIO), C('Onde dói?'), P('como funciona o tratamento?')];
   const o = { so_curiosidade: 'sim', trecho_curiosidade: 'como funciona o tratamento' };
-  const durante = decidir(falas, o);
-  assert.deepEqual(durante.achados, []);
-  assert.equal(durante.pulos[0]?.porque, ESPERA_A_VARREDURA_FINAL);
-  assert.equal(valores(decidir(falas, o, { podeFrio: true })).qualificacao, 'Frio');
-  assert.equal(valores(decidir(falas, { ...o, dor_tratada: 'nao', trecho_dor: 'como funciona' }, { podeFrio: true })).qualificacao, undefined);
-  // a dor que só existe no texto do anúncio não bloqueia o Frio
-  assert.equal(valores(decidir(falas, { ...o, dor_tratada: 'sim', trecho_dor: 'Tenho hérnia de disco' }, { podeFrio: true })).qualificacao, 'Frio');
+  const d = decidir(falas, o);
+  assert.deepEqual(d.achados, []);
+  assert.deepEqual(d.pulos.map((p) => p.porque), [SERIA_FRIO]);
+  // a dor que só existe no texto do anúncio não muda isso; dor que a clínica não trata não é Frio
+  assert.equal(decidir(falas, { ...o, dor_tratada: 'sim', trecho_dor: 'Tenho hérnia de disco' }).pulos[0]?.porque, SERIA_FRIO);
+  assert.deepEqual(decidir(falas, { ...o, dor_tratada: 'nao', trecho_dor: 'como funciona' }).pulos, []);
+});
+
+test('resposta curta como «lombar» não vira Morno e o pulo diz por quê', () => {
+  const d = decidir([C('Onde dói?'), P('lombar')], { dor_tratada: 'sim', trecho_dor: 'lombar' });
+  assert.deepEqual(d.achados, []);
+  assert.deepEqual(d.pulos.map((p) => p.porque), [SEM_RELATO]);
 });
 
 // ─── o worker ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -136,7 +141,7 @@ const conversa = (mais: Record<string, unknown> = {}) => ({
 });
 const RESPOSTA = JSON.stringify({ dor_tratada: 'sim', trecho_dor: 'Sinto dor na lombar', queixa: 'dor na lombar', trecho_queixa: 'Sinto dor na lombar' });
 
-function mundo(estado: 'seco' | 'ligado', o: { lista?: any[]; aoReler?: any; registros?: Registro[]; falhaAoGravar?: boolean; semIa?: boolean; faladaEm?: number } = {}) {
+function mundo(estado: 'seco' | 'ligado', o: { lista?: any[]; aoReler?: any; registros?: Registro[]; falhaAoGravar?: boolean; semIa?: boolean; faladaEm?: number; resposta?: string; falas?: string } = {}) {
   const gravado: Array<Record<string, unknown>> = [];
   const simulado: any[] = [];
   const registros: Registro[] = [...(o.registros ?? [])];
@@ -149,7 +154,7 @@ function mundo(estado: 'seco' | 'ligado', o: { lista?: any[]; aoReler?: any; reg
     mensagens: async () => [
       { id: 1, message_type: 0, content: ANUNCIO },
       { id: 2, message_type: 1, content: 'Olá! Onde dói?' },
-      { id: 3, message_type: 0, content: 'Sinto dor na lombar', created_at: o.faladaEm },
+      { id: 3, message_type: 0, content: o.falas ?? 'Sinto dor na lombar', created_at: o.faladaEm },
     ],
     gravar: async (_id, _caixa, montar) => {
       if (o.falhaAoGravar) throw new Error('Chatwoot fora');
@@ -159,7 +164,7 @@ function mundo(estado: 'seco' | 'ligado', o: { lista?: any[]; aoReler?: any; reg
     perguntar: async () => {
       chamadas++;
       if (o.semIa) return null;
-      return { texto: RESPOSTA, entrada: 2000, saida: 300, custoUsd: 0.00035 };
+      return { texto: o.resposta ?? RESPOSTA, entrada: 2000, saida: 300, custoUsd: 0.00035 };
     },
     diario: {
       dosCartoes: async () => [...registros].reverse(),
@@ -271,6 +276,17 @@ test('não toca onde a gravação faria outro caminho mexer em etiqueta ou pausa
   assert.match(na3({ labels: ['ia-pausada'], status: 'resolved' })!, /pausada/);
   assert.match(na3({ labels: ['perdido-outra-cidade'] })!, /Perdido/);
   assert.match(na3({ status: 'resolved', custom_attributes: {} })!, /falta-etapa/);
+});
+
+test('Frio no worker: nada gravado, o diário registra «seria Frio» e o «só no papel» anota', async () => {
+  for (const estado of ['ligado', 'seco'] as const) {
+    _zerarRecuoDoOrganizaParaTeste();
+    const m = mundo(estado, { resposta: JSON.stringify({ so_curiosidade: 'sim', trecho_curiosidade: 'como funciona o tratamento' }), falas: 'como funciona o tratamento?' });
+    await organizarUnidade(UNIT, 'final', m.p);
+    assert.deepEqual(m.gravado, []);
+    assert.equal(m.registros.at(-1)!.motivoPulo, SERIA_FRIO);
+    assert.deepEqual(m.simulado.map((x) => [x.acao, x.valor]), estado === 'seco' ? [['pularia', 'Frio']] : []);
+  }
 });
 
 test('catálogo: só Parauapebas e as 7; Trauma, Salto e unidade qualquer ficam fora, mesmo ligadas no .env', () => {
