@@ -387,8 +387,8 @@ export interface EstadoDaRodada {
   qualificouNoTurno?: boolean;
   /** a Sofia consultou horários nesta rodada (o paciente quis ver dia e hora): sinal de «Quente» (chatwoot-sofia-cartao.ts) */
   consultouHorarios?: boolean;
-  /** a queixa que `registrar_dados_do_paciente` aceitou nesta rodada: entra no sinal de dor do «Morno» (`temSinalDeDor`) */
-  queixaAceita?: string;
+  /** as queixas que `registrar_dados_do_paciente` aceitou nesta rodada: entram no sinal de dor do «Morno» (`temSinalDeDor`) */
+  queixasAceitas?: string[];
 }
 
 export interface PedidoDasFerramentas {
@@ -738,7 +738,7 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
   const doCartao = ferramentasDoCartao({
     chat, seco, conversa, telefone: p.telefone, falas: p.falas ?? [], ...cartao,
     aoAceitarQueixa: (queixa) => {
-      estado.queixaAceita = queixa;
+      (estado.queixasAceitas ??= []).push(queixa);
     },
   });
   const nativas = [aplicar_tag, mover_etapa, registrar_qualificacao, ...doCartao, pausar_ia];
@@ -923,7 +923,7 @@ async function qualificarNoFimDaRodada(p: PedidoDaSofia, estado: EstadoDaRodada,
       consultouHorarios: !!estado.consultouHorarios,
       funilComercial: ehDoFunilComercial(agoraAttrs),
       turnosDoPaciente: turnosDoPaciente(p.falas),
-      temQueixa: temSinalDeDor([estado.queixaAceita, texto(agoraAttrs.queixa)], p.falas),
+      temQueixa: temSinalDeDor([...(estado.queixasAceitas ?? []), texto(agoraAttrs.queixa)], p.falas),
       modeloDecidiuNoTurno: !!estado.qualificouNoTurno,
     });
     if (!d || !valores.includes(d.valor)) return;

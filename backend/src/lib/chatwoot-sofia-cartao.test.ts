@@ -519,8 +519,24 @@ test('«Não informada» não é dor: nem no cartão, nem registrada na rodada',
   for (const queixa of ['Não informada', 'não informou', 'Sem informação']) assert.deepEqual(morno(await roda({ falas, attrs: { queixa } })), [], queixa);
   const m = montar('ligado', { falas: doPaciente('queixa não informada') });
   await m.por('registrar_dados_do_paciente').invoke({ queixa: 'não informada' });
-  assert.equal(m.estado.queixaAceita, undefined);
+  assert.equal(m.estado.queixasAceitas, undefined);
   assert.deepEqual(morno(await roda({ falas, attrs: { queixa: 'dor lombar' } })), [{ qualificacao: 'Morno' }], 'a queixa de verdade continua valendo');
+});
+
+test('queixa vazia de sentido não é dor (o mesmo filtro da trava do valor): com 2 falas fica vazio', async () => {
+  const vazias = ['Sem queixa', '—', 'N/A', 'Não informada pelo paciente', 'Nenhuma', '-', '?', 'pendente', 'não sabe', 'Não mencionada'];
+  for (const queixa of vazias) assert.deepEqual(morno(await roda({ falas: ['oi', 'qual o endereço?'], attrs: { queixa } })), [], queixa);
+  // registrada na rodada, com lastro nas falas: também não entra no sinal
+  const m = montar('ligado', { falas: doPaciente('sem queixa, só pendente de informação') });
+  await m.por('registrar_dados_do_paciente').invoke({ queixa: 'sem queixa pendente' });
+  assert.equal(m.estado.queixasAceitas, undefined);
+});
+
+test('duas queixas aceitas na mesma rodada: a última não apaga a que vale', async () => {
+  const m = montar('ligado', { falas: doPaciente('dor na lombar e formigamento na perna') });
+  await m.por('registrar_dados_do_paciente').invoke({ queixa: 'dor lombar' });
+  await m.por('registrar_dados_do_paciente').invoke({ queixa: 'formigamento na perna' });
+  assert.deepEqual(m.estado.queixasAceitas, ['dor lombar', 'formigamento na perna']);
 });
 
 test('texto pronto do anúncio não é dor: queixa que só veio dele não acende o Morno, no cartão ou registrada na rodada', async () => {

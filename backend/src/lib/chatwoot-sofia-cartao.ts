@@ -30,7 +30,7 @@ import { nomeParaGravar, nomeTemLastroNasFalas, normalizarNome, numeroTemLastroN
 import { NOTA_DO_NOME_DE_OUTRA_PESSOA, nomeProvisorio, podeGravarONome, anotarGravacaoDoNome, LIMITE_DE_GRAVACOES, type ControleDoNome, NOTA_DO_NOME } from './chatwoot-nome-do-paciente.js';
 import { soODigitado } from './chatwoot-leitura-de-anexo.js';
 import { valorNaoInformado } from './backfill-campos-regras.js';
-import { dorNaConversa } from '../agent/preco-depois-da-dor.js';
+import { dorNaConversa, dorNoCartao } from '../agent/preco-depois-da-dor.js';
 import type { Estado } from './automacoes-estado.js';
 
 export const camposDoCartaoLigado = (env: NodeJS.ProcessEnv = process.env): boolean => String(env.CHATWOOT_SOFIA_CAMPOS_DO_CARTAO ?? '').trim() !== '0';
@@ -141,13 +141,17 @@ export function turnosDoPaciente(falas: ReadonlyArray<{ role: 'user' | 'assistan
   return turnos;
 }
 
+/** A queixa diz alguma coisa? «Não informada», «Sem queixa», «—», «N/A»… não: os dois filtros que a casa já usa, o mesmo do cartão que a trava do valor lê (`dorNoCartao`). */
+const queixaDeVerdade = (queixa: string): boolean => !valorNaoInformado(queixa) && dorNoCartao({ queixa });
+
 /**
- * O SINAL DE DOR do «Morno». Precisa de uma queixa de verdade (a do cartão ou a aceita nesta rodada; «Não informada» não é queixa) que não venha SÓ do texto pronto do anúncio. A régua do que é
+ * O SINAL DE DOR do «Morno». Precisa de uma queixa de verdade (a do cartão ou uma aceita nesta rodada; `queixaDeVerdade`) que não venha SÓ do texto pronto do anúncio. A régua do que é
  * «texto pronto» é a da trava do valor (`preco-depois-da-dor.ts`): tudo o que o paciente escreveu ANTES da 1ª resposta. Vale a queixa que não tem lastro nessa abertura (equipe, outra conversa),
- * a que o paciente voltou a citar depois, ou um relato de sintoma depois (`dorNaConversa`). Erra para o lado do VAZIO: quem só contou a dor na 1ª mensagem, mesmo sem anúncio, também não conta.
+ * a que o paciente voltou a citar depois, ou um relato de sintoma depois (`dorNaConversa`). Quem só contou a dor na 1ª mensagem, mesmo sem anúncio, também não conta (erra para o VAZIO).
+ * Limite ao contrário: `falas` é a página lida. Em conversa longa, quando o texto do anúncio sai da página, a queixa que veio só dele perde o lastro na abertura, VOLTA a contar e vira Morno, como na main (erra para o MORNO).
  */
 export function temSinalDeDor(queixas: ReadonlyArray<string | undefined>, falas: ReadonlyArray<{ role: 'user' | 'assistant'; content: string; digitado?: string }>): boolean {
-  const validas = queixas.filter((q): q is string => !!q && !valorNaoInformado(q));
+  const validas = queixas.filter((q): q is string => !!q && queixaDeVerdade(q));
   if (!validas.length) return false;
   const digitadas = soODigitado(falas);
   const resposta = digitadas.findIndex((f) => f.role === 'assistant');
@@ -333,7 +337,7 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
         if (v && queixaTemLastroNasFalas(v, falas)) {
           daConversa.queixa = v;
           gravar.push(`queixa «${v}»`);
-          if (!valorNaoInformado(v)) c.aoAceitarQueixa?.(v);
+          if (queixaDeVerdade(v)) c.aoAceitarQueixa?.(v);
         } else if (v) recusas.push('queixa: o paciente não escreveu isso');
       }
       if (!gravar.length) return `NADA REGISTRADO — ${recusas.join('; ')}.`;
