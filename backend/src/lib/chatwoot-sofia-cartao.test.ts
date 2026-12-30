@@ -514,6 +514,27 @@ test('a rodada: a queixa registrada NESTA rodada vale como dor (ligado e seco); 
   assert.deepEqual(morno(await roda({ falas: ['oi', 'só queria saber o que é isso'] })), []);
 });
 
+test('«Não informada» não é dor: nem no cartão, nem registrada na rodada', async () => {
+  const falas = ['oi', 'qual o endereço?'];
+  for (const queixa of ['Não informada', 'não informou', 'Sem informação']) assert.deepEqual(morno(await roda({ falas, attrs: { queixa } })), [], queixa);
+  const m = montar('ligado', { falas: doPaciente('queixa não informada') });
+  await m.por('registrar_dados_do_paciente').invoke({ queixa: 'não informada' });
+  assert.equal(m.estado.queixaAceita, undefined);
+  assert.deepEqual(morno(await roda({ falas, attrs: { queixa: 'dor lombar' } })), [{ qualificacao: 'Morno' }], 'a queixa de verdade continua valendo');
+});
+
+test('texto pronto do anúncio não é dor: queixa que só veio dele não acende o Morno, no cartão ou registrada na rodada', async () => {
+  const anuncio = 'Olá! Tenho hérnia de disco e gostaria de agendar uma consulta!';
+  const registra: Array<[string, Record<string, unknown>]> = [['registrar_dados_do_paciente', { queixa: 'hérnia de disco' }]];
+  assert.deepEqual(morno(await roda({ falas: [anuncio, 'quanto custa?'], attrs: { queixa: 'hérnia de disco' } })), []);
+  assert.deepEqual(morno(await roda({ falas: [anuncio, 'quanto custa?'], roteiro: registra })), []);
+  // voltou a falar da dor depois da 1ª resposta: pela queixa ou por um relato de sintoma
+  assert.deepEqual(morno(await roda({ falas: [anuncio, 'essa hérnia me trava'], attrs: { queixa: 'hérnia de disco' } })), [{ qualificacao: 'Morno' }]);
+  assert.deepEqual(morno(await roda({ falas: [anuncio, 'minha perna fica dormente'], attrs: { queixa: 'hérnia de disco' } })), [{ qualificacao: 'Morno' }]);
+  // queixa que NÃO saiu da abertura (equipe ou outra conversa) vale
+  assert.deepEqual(morno(await roda({ falas: [anuncio, 'quanto custa?'], attrs: { queixa: 'ciático inflamado' } })), [{ qualificacao: 'Morno' }]);
+});
+
 // ── a rodada: a qualificação do sistema ao fim ─────────────────────────────────────────────────────
 
 let preambuloDaUltimaRodada = '';

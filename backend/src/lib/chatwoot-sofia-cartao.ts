@@ -29,6 +29,8 @@ import { texto, type PortaDoChatwoot } from './chatwoot-porta.js';
 import { nomeParaGravar, nomeTemLastroNasFalas, normalizarNome, numeroTemLastroNasFalas, queixaTemLastroNasFalas } from './chatwoot-nome-formato.js';
 import { NOTA_DO_NOME_DE_OUTRA_PESSOA, nomeProvisorio, podeGravarONome, anotarGravacaoDoNome, LIMITE_DE_GRAVACOES, type ControleDoNome, NOTA_DO_NOME } from './chatwoot-nome-do-paciente.js';
 import { soODigitado } from './chatwoot-leitura-de-anexo.js';
+import { valorNaoInformado } from './backfill-campos-regras.js';
+import { dorNaConversa } from '../agent/preco-depois-da-dor.js';
 import type { Estado } from './automacoes-estado.js';
 
 export const camposDoCartaoLigado = (env: NodeJS.ProcessEnv = process.env): boolean => String(env.CHATWOOT_SOFIA_CAMPOS_DO_CARTAO ?? '').trim() !== '0';
@@ -119,7 +121,7 @@ export interface SinaisDaQualificacao {
   funilComercial: boolean;
   /** em quantos TURNOS o paciente falou (`turnosDoPaciente`): mensagens seguidas contam como uma */
   turnosDoPaciente: number;
-  /** há sinal de DOR: a queixa já está no cartão, ou `registrar_dados_do_paciente` aceitou uma nesta rodada (sinal da ferramenta, não leitura de fala) */
+  /** há sinal de DOR (`temSinalDeDor`) */
   temQueixa: boolean;
   /** o modelo chamou `registrar_qualificacao` ou moveu a conversa para Frio/Perdido NESTA rodada: o julgamento dele vale, o sistema não passa por cima */
   modeloDecidiuNoTurno: boolean;
@@ -137,6 +139,23 @@ export function turnosDoPaciente(falas: ReadonlyArray<{ role: 'user' | 'assistan
     anterior = f.role;
   }
   return turnos;
+}
+
+/**
+ * O SINAL DE DOR do «Morno». Precisa de uma queixa de verdade (a do cartão ou a aceita nesta rodada; «Não informada» não é queixa) que não venha SÓ do texto pronto do anúncio. A régua do que é
+ * «texto pronto» é a da trava do valor (`preco-depois-da-dor.ts`): tudo o que o paciente escreveu ANTES da 1ª resposta. Vale a queixa que não tem lastro nessa abertura (equipe, outra conversa),
+ * a que o paciente voltou a citar depois, ou um relato de sintoma depois (`dorNaConversa`). Erra para o lado do VAZIO: quem só contou a dor na 1ª mensagem, mesmo sem anúncio, também não conta.
+ */
+export function temSinalDeDor(queixas: ReadonlyArray<string | undefined>, falas: ReadonlyArray<{ role: 'user' | 'assistant'; content: string; digitado?: string }>): boolean {
+  const validas = queixas.filter((q): q is string => !!q && !valorNaoInformado(q));
+  if (!validas.length) return false;
+  const digitadas = soODigitado(falas);
+  const resposta = digitadas.findIndex((f) => f.role === 'assistant');
+  const abertura = resposta < 0 ? digitadas : digitadas.slice(0, resposta);
+  const depois = resposta < 0 ? [] : digitadas.slice(resposta + 1);
+  if (validas.some((q) => !queixaTemLastroNasFalas(q, abertura) || queixaTemLastroNasFalas(q, depois))) return true;
+  const emFalas = digitadas.map((f) => ({ papel: f.role === 'user' ? ('paciente' as const) : ('ia' as const), texto: f.content }));
+  return dorNaConversa(emFalas, emFalas.length);
 }
 
 /**
@@ -221,7 +240,7 @@ export interface ContextoDasFerramentasDoCartao {
   /** anota a decisão do «só no papel» da chave do nome */
   anotarSimulacao: (valor: string) => void;
   /** a ferramenta de dados ACEITOU uma queixa (com lastro nas falas), mesmo no seco: é o sinal de dor da qualificação desta rodada */
-  aoAceitarQueixa?: () => void;
+  aoAceitarQueixa?: (queixa: string) => void;
   /** a cidade do paciente já é sabida (cartão, contato ou cadastro antigo): a descrição da ferramenta volta ao texto de sempre (sem a exceção da pergunta) */
   cidadeSabida?: boolean;
 }
@@ -314,7 +333,7 @@ export function ferramentasDoCartao(c: ContextoDasFerramentasDoCartao): DynamicS
         if (v && queixaTemLastroNasFalas(v, falas)) {
           daConversa.queixa = v;
           gravar.push(`queixa «${v}»`);
-          c.aoAceitarQueixa?.();
+          if (!valorNaoInformado(v)) c.aoAceitarQueixa?.(v);
         } else if (v) recusas.push('queixa: o paciente não escreveu isso');
       }
       if (!gravar.length) return `NADA REGISTRADO — ${recusas.join('; ')}.`;

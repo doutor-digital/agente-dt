@@ -80,7 +80,7 @@ import { RASTRO_NULO, type AbrirRastro, type RastroDoTurno } from './chatwoot-ra
 import type { ColetorDoContexto } from './registro-do-contexto.js';
 import { ID_NOME_NO_CONTATO, LIMITE_DE_GRAVACOES, NOTA_DO_NOME, anotarGravacaoDoNome, decidirNomeDoContato, nomeProvisorio, novoControleDoNome, podeGravarONome } from './chatwoot-nome-do-paciente.js';
 import { automacaoNaCaixa, contaDaCaixa } from './chatwoot-unidades.js';
-import { camposDoCartaoLigado, consultaDePe, ehDoFunilComercial, espelharDoContatoNaConversa, orientacaoDoCartao, contradizConsulta, ferramentasDoCartao, motivoDaLista, qualificacaoDoTurno, retornoDaSofiaLigado, turnosDoPaciente, validarRetorno, type ContextoDasFerramentasDoCartao } from './chatwoot-sofia-cartao.js';
+import { camposDoCartaoLigado, consultaDePe, ehDoFunilComercial, espelharDoContatoNaConversa, orientacaoDoCartao, contradizConsulta, ferramentasDoCartao, motivoDaLista, qualificacaoDoTurno, retornoDaSofiaLigado, temSinalDeDor, turnosDoPaciente, validarRetorno, type ContextoDasFerramentasDoCartao } from './chatwoot-sofia-cartao.js';
 import { contarRotulos, semRotulosDaEquipe, temConteudo } from './chatwoot-rotulos-da-equipe.js';
 import { carregarRede, ehDoutorHernia, type UnidadeDaRede } from '../agent/rede-doutor-hernia.js';
 import { deveGarantirDepoisDoGuardrail } from '../agent/preco-depois-da-dor.js';
@@ -387,8 +387,8 @@ export interface EstadoDaRodada {
   qualificouNoTurno?: boolean;
   /** a Sofia consultou horários nesta rodada (o paciente quis ver dia e hora): sinal de «Quente» (chatwoot-sofia-cartao.ts) */
   consultouHorarios?: boolean;
-  /** `registrar_dados_do_paciente` aceitou uma queixa nesta rodada: sinal de dor do «Morno» (chatwoot-sofia-cartao.ts) */
-  informouQueixa?: boolean;
+  /** a queixa que `registrar_dados_do_paciente` aceitou nesta rodada: entra no sinal de dor do «Morno» (`temSinalDeDor`) */
+  queixaAceita?: string;
 }
 
 export interface PedidoDasFerramentas {
@@ -737,8 +737,8 @@ export function montarFerramentas(p: PedidoDasFerramentas): DynamicStructuredToo
   const cartao = p.cartao ?? { contatoId: null, nomeAtual: '', estadoDoNome: 'desligado' as Estado, controleDoNome: novoControleDoNome(), anotarSimulacao: () => undefined };
   const doCartao = ferramentasDoCartao({
     chat, seco, conversa, telefone: p.telefone, falas: p.falas ?? [], ...cartao,
-    aoAceitarQueixa: () => {
-      estado.informouQueixa = true;
+    aoAceitarQueixa: (queixa) => {
+      estado.queixaAceita = queixa;
     },
   });
   const nativas = [aplicar_tag, mover_etapa, registrar_qualificacao, ...doCartao, pausar_ia];
@@ -923,7 +923,7 @@ async function qualificarNoFimDaRodada(p: PedidoDaSofia, estado: EstadoDaRodada,
       consultouHorarios: !!estado.consultouHorarios,
       funilComercial: ehDoFunilComercial(agoraAttrs),
       turnosDoPaciente: turnosDoPaciente(p.falas),
-      temQueixa: !!estado.informouQueixa || texto(agoraAttrs.queixa) !== '',
+      temQueixa: temSinalDeDor([estado.queixaAceita, texto(agoraAttrs.queixa)], p.falas),
       modeloDecidiuNoTurno: !!estado.qualificouNoTurno,
     });
     if (!d || !valores.includes(d.valor)) return;

@@ -203,7 +203,7 @@ export const relatouSintoma = (texto: string): boolean => clausulaDeSintoma(text
  * O que ele escreveu antes de qualquer resposta dela NÃO conta pela fala: é o texto pronto do anúncio («Olá! Tenho hérnia de disco e gostaria de agendar uma consulta!»,
  * 31 conversas nas 9 unidades desde 01/12), não alguém contando o que sente. Sem fala da IA ainda, nada conta (o cartão e a 2ª pergunta seguem valendo).
  */
-function dorNaConversa(falas: readonly Fala[], ini: number): boolean {
+export function dorNaConversa(falas: readonly Fala[], ini: number): boolean {
   const primeiraDaIa = falas.findIndex((f) => f.papel === 'ia');
   if (primeiraDaIa < 0 || primeiraDaIa >= ini) return false;
   for (let i = primeiraDaIa + 1; i < ini; i++) {
