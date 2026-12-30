@@ -2201,6 +2201,21 @@ export const AUTOMACOES: readonly Automacao[] = [
     arquivo: 'src/lib/chatwoot-etapa-guarda.ts',
   },
   {
+    id: 'chatwoot-organiza-cartao',
+    chave: 'CHATWOOT_ORGANIZA_CARTAO_SLUGS',
+    nome: 'IA preenche o cartão da conversa no CRM',
+    resumo: 'Cidade, idade, queixa e qualificação em branco são preenchidas lendo o que o paciente escreveu na conversa.',
+    oQueFaz:
+      'Quando a conversa do CRM fica parada uns 30 minutos (e numa varredura no fim do expediente) um modelo barato extrai fatos com a frase do paciente e o código preenche SÓ campo vazio da conversa: cidade, idade, queixa e qualificação (Quente = pediu horário, aceitou agendar ou perguntou preço e dia; Morno = contou a dor e segue indeciso; Frio = só curiosidade, sem dor, e só na varredura final). Em «só no papel» não grava: anota antes → depois e a frase.',
+    pegadinha:
+      'Não muda etapa, etiqueta nem pausa, não manda mensagem, não toca no Kommo e não dispara evento da Meta. A frase pronta do anúncio não prova dor, queixa nem intenção. Não relê conversa sem mensagem nova; até 3 leituras de IA por conversa e 400 por unidade por dia; nasce em «só no papel» nas clínicas de conta própria (e a IA já roda, por centavos) e desligada em Parauapebas. Caixa com lista de automações precisa citar `chatwoot-organiza-cartao`. ATENÇÃO: «Quente» gravado aqui vale como o da Sofia — com a régua ligada, a conversa parada há 3 h gera o aviso interno de lead quente à gerente.',
+    risco: 'escreve-campo',
+    temSeco: true,
+    exigeSecoAntes: true,
+    quandoVazio: 'desligado',
+    arquivo: 'src/lib/chatwoot-organiza-cartao.ts',
+  },
+  {
     id: 'chatwoot-lista-faltam-dados',
     chave: 'CHATWOOT_LISTA_FALTAM_DADOS_SLUGS',
     nome: 'Lista diária «faltam dados» no grupo da clínica',

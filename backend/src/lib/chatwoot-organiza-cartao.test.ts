@@ -1,0 +1,218 @@
+// Automação `chatwoot-organiza-cartao` (30/12): preenche SÓ campo vazio do cartão da conversa do CRM, com a frase do paciente. CRM e IA de mentira; dados fictícios.
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Unit } from '@prisma/client';
+import { decidirCartao, lerResposta, ESPERA_A_VARREDURA_FINAL, type Entrada } from './chatwoot-organiza-cartao-regras.js';
+import { organizarUnidade, motivoParaNaoTocar, _zerarRecuoDoOrganizaParaTeste, ID_ORGANIZA_CARTAO, type Portas } from './chatwoot-organiza-cartao.js';
+import { estadoDoAmbiente } from './automacoes-estado.js';
+import { eventosAlcancados } from './chatwoot-capi.js';
+import { verificarCatalogo } from './automacoes.js';
+import { aplicarConfigs, SEMENTE_PARAUAPEBAS } from './chatwoot-unidades.js';
+import type { Registro } from './organizacao-ia-worker.js';
+import type { FalaDaConversa } from './sugestao-motivo.js';
+
+const ANUNCIO = 'Olá! Tenho hérnia de disco e gostaria de agendar uma consulta!';
+const P = (texto: string): FalaDaConversa => ({ autor: 'PACIENTE', texto });
+const C = (texto: string): FalaDaConversa => ({ autor: 'EQUIPE', texto });
+
+const leitura = (o: Record<string, unknown>) => lerResposta(JSON.stringify(o))!;
+const decidir = (falas: FalaDaConversa[], o: Record<string, unknown>, mais: Partial<Entrada> = {}) =>
+  decidirCartao({ falas, leitura: leitura(o), attrs: {}, contato: {}, fichaEmTratamento: false, hoje: '2026-12-30', podeFrio: false, ...mais });
+const valores = (d: ReturnType<typeof decidirCartao>) => Object.fromEntries(d.achados.map((a) => [a.campo, a.valor]));
+
+test('o texto pronto do anúncio não prova dor, queixa nem pedido de horário', () => {
+  const d = decidir([P(ANUNCIO), C('Olá! Onde dói?')], {
+    dor_tratada: 'sim', trecho_dor: 'Tenho hérnia de disco', queixa: 'hérnia de disco', trecho_queixa: 'Tenho hérnia de disco',
+    pediu_horario: 'sim', trecho_horario: 'gostaria de agendar uma consulta',
+  });
+  assert.deepEqual(valores(d), {});
+  assert.ok(d.pulos.some((p) => p.oQue === 'queixa'));
+});
+
+test('dor contada depois da resposta: queixa, cidade, idade e Morno, cada um com a frase', () => {
+  const d = decidir([P(ANUNCIO), C('Onde dói?'), P('Sinto dor na lombar. Moro em Imperatriz e tenho 52 anos')], {
+    dor_tratada: 'sim', trecho_dor: 'Sinto dor na lombar', queixa: 'dor na lombar', trecho_queixa: 'Sinto dor na lombar',
+    cidade: 'Imperatriz', trecho_cidade: 'Moro em Imperatriz', idade: 52, trecho_idade: 'tenho 52 anos',
+  });
+  assert.deepEqual(valores(d), { cidade: 'Imperatriz', idade: 52, queixa: 'dor na lombar', qualificacao: 'Morno' });
+  assert.ok(d.achados.every((a) => a.trecho.length > 0));
+});
+
+test('só preenche vazio e nunca rebaixa: o que já está gravado fica', () => {
+  const d = decidir([C('oi'), P('Sinto dor na lombar há 2 anos, moro em Balsas, tenho 40 anos')], {
+    queixa: 'dor na lombar', trecho_queixa: 'Sinto dor na lombar', dor_tratada: 'sim', trecho_dor: 'Sinto dor na lombar', cidade: 'Balsas', trecho_cidade: 'moro em Balsas', idade: 40, trecho_idade: 'tenho 40 anos',
+  }, { attrs: { cidade: 'Açailândia', idade: 41, queixa: 'ciática', qualificacao: 'Quente' } });
+  assert.deepEqual(d.achados, []);
+});
+
+test('cidade e idade do contato mandam sobre a conversa', () => {
+  const d = decidir([C('oi'), P('moro em Balsas')], { cidade: 'Balsas', trecho_cidade: 'moro em Balsas' }, { contato: { cidade: 'Marabá', idade: 33 } });
+  assert.deepEqual(valores(d), { cidade: 'Marabá', idade: 33 });
+});
+
+test('número de tempo, de dinheiro ou inventado não vira idade', () => {
+  for (const [fala, idade] of [['dói há 45 dias', 45], ['paguei 80 reais', 80], ['tenho dor', 50]] as const) {
+    assert.equal(valores(decidir([C('oi'), P(fala)], { idade, trecho_idade: fala })).idade, undefined, fala);
+  }
+});
+
+test('«há 10 anos», hora, dia e valor não são idade; «tenho 52 anos» é', () => {
+  const idade = (fala: string, n: number, trecho = fala) => valores(decidir([C('oi'), P(fala)], { idade: n, trecho_idade: trecho })).idade;
+  for (const [fala, n] of [['sinto essa dor há 10 anos', 10], ['pode ser às 15', 15], ['dia 10', 10], ['é R$ 80?', 80], ['tenho 3 anos com essa dor', 3]] as const) assert.equal(idade(fala, n), undefined, fala);
+  assert.equal(idade('há 10 anos', 10, '10 anos'), undefined, 'trecho cortado não esconde o «há»');
+  for (const fala of ['tenho 52 anos', 'minha mãe tem 52 anos', '52', 'idade 52']) assert.equal(idade(fala, 52), 52, fala);
+});
+
+test('a frase do anúncio não vale nem depois de um lembrete da clínica', () => {
+  const d = decidir([C('Lembrete da sua consulta'), P(ANUNCIO)], { queixa: 'hérnia de disco', trecho_queixa: 'Tenho hérnia de disco', dor_tratada: 'sim', trecho_dor: 'Tenho hérnia de disco', pediu_horario: 'sim', trecho_horario: 'gostaria de agendar uma consulta' });
+  assert.deepEqual(valores(d), {});
+  assert.equal(valores(decidir([C('oi'), P('quero marcar uma consulta')], { pediu_horario: 'sim', trecho_horario: 'quero marcar uma consulta' })).qualificacao, 'Quente');
+});
+
+test('o Frio que espera a varredura final sobrevive a uma etiqueta posta no meio', async () => {
+  const espera = { unitId: 'u1', kommoLeadId: 7, modo: 'ligado', rodada: 'durante', criadoEm: new Date(AGORA.getTime() - 3_600_000), ultimaMsgId: '3', ultimaMsgEm: new Date(AGORA.getTime() - 20 * 3_600_000), motivoPulo: ESPERA_A_VARREDURA_FINAL, resultado: 'sem_mudanca', modelo: 'm' } as unknown as Registro;
+  const m = mundo('ligado', { registros: [espera] });
+  await organizarUnidade(UNIT, 'durante', m.p);
+  assert.equal(m.registros.at(-1)!.motivoPulo, ESPERA_A_VARREDURA_FINAL);
+  assert.equal(m.chamadas(), 0);
+});
+
+test('«Não informada» não é queixa', () => {
+  const d = decidir([C('oi'), P('Não informada')], { queixa: 'Não informada', trecho_queixa: 'Não informada' });
+  assert.equal(valores(d).queixa, undefined);
+});
+
+test('Quente: pediu horário, aceitou, ou preço E dia; só preço não', () => {
+  const q = (fala: string, o: Record<string, unknown>) => valores(decidir([C('oi'), P(fala)], o)).qualificacao;
+  assert.equal(q('Tem horário amanhã?', { pediu_horario: 'sim', trecho_horario: 'Tem horário amanhã' }), 'Quente');
+  assert.equal(q('sim', { aceitou_agendar: 'sim', trecho_aceite: 'sim' }), 'Quente');
+  assert.equal(q('quanto é? que dia atende?', { perguntou_preco: 'sim', trecho_preco: 'quanto é', perguntou_dia: 'sim', trecho_dia: 'que dia atende' }), 'Quente');
+  assert.equal(q('quanto é?', { perguntou_preco: 'sim', trecho_preco: 'quanto é' }), undefined);
+  assert.equal(q('quanto é?', { pediu_horario: 'sim', trecho_horario: 'quero marcar sexta' }), undefined, 'frase que o paciente não escreveu');
+});
+
+test('recusa, consulta marcada, etapa fechada e tratamento não recebem qualificação', () => {
+  const falas = [C('oi'), P('Sinto dor na lombar, mas não quero marcar')];
+  const dor = { dor_tratada: 'sim', trecho_dor: 'Sinto dor na lombar' };
+  assert.equal(valores(decidir(falas, { ...dor, quer_avaliar: 'nao', trecho_intencao: 'não quero marcar' })).qualificacao, undefined);
+  assert.equal(valores(decidir(falas, dor, { attrs: { etapa: 'Agendado' } })).qualificacao, undefined);
+  assert.equal(valores(decidir(falas, dor, { attrs: { etapa: 'Perdido' } })).qualificacao, undefined);
+  assert.equal(valores(decidir(falas, dor, { fichaEmTratamento: true })).qualificacao, undefined);
+});
+
+test('Frio: só curiosidade sem dor, e só na varredura final', () => {
+  const falas = [P(ANUNCIO), C('Onde dói?'), P('como funciona o tratamento?')];
+  const o = { so_curiosidade: 'sim', trecho_curiosidade: 'como funciona o tratamento' };
+  const durante = decidir(falas, o);
+  assert.deepEqual(durante.achados, []);
+  assert.equal(durante.pulos[0]?.porque, ESPERA_A_VARREDURA_FINAL);
+  assert.equal(valores(decidir(falas, o, { podeFrio: true })).qualificacao, 'Frio');
+  assert.equal(valores(decidir(falas, { ...o, dor_tratada: 'nao', trecho_dor: 'como funciona' }, { podeFrio: true })).qualificacao, undefined);
+});
+
+// ─── o worker ────────────────────────────────────────────────────────────────────────────────────────────────
+
+const AGORA = new Date('2026-12-30T15:00:00Z');
+const UNIT = { id: 'u1', slug: 'unidade-teste', name: 'Unidade Teste' } as Unit;
+const conversa = (mais: Record<string, unknown> = {}) => ({
+  id: 7, inbox_id: 12, status: 'open', labels: [] as string[], last_activity_at: AGORA.getTime() / 1000 - 3600,
+  custom_attributes: { etapa: 'Sofia qualifica', origem: 'Meta Ads' } as Record<string, unknown>,
+  meta: { sender: { id: 3, name: 'Paciente', phone_number: '+5599900000001', custom_attributes: {} } },
+  ...mais,
+});
+const RESPOSTA = JSON.stringify({ dor_tratada: 'sim', trecho_dor: 'Sinto dor na lombar', queixa: 'dor na lombar', trecho_queixa: 'Sinto dor na lombar' });
+
+function mundo(estado: 'seco' | 'ligado', o: { lista?: any[]; aoReler?: any; registros?: Registro[]; falhaAoGravar?: boolean } = {}) {
+  const gravado: Array<Record<string, unknown>> = [];
+  const simulado: any[] = [];
+  const registros: Registro[] = [...(o.registros ?? [])];
+  let chamadas = 0;
+  const c = conversa();
+  const p: Portas = {
+    agora: () => AGORA,
+    estado: () => estado,
+    listar: async () => o.lista ?? [c],
+    conversa: async () => o.aoReler ?? c,
+    mensagens: async () => [
+      { id: 1, message_type: 0, content: ANUNCIO },
+      { id: 2, message_type: 1, content: 'Olá! Onde dói?' },
+      { id: 3, message_type: 0, content: 'Sinto dor na lombar' },
+    ],
+    gravar: async (_id, _caixa, a) => {
+      if (o.falhaAoGravar) throw new Error('Chatwoot fora');
+      gravado.push(a);
+    },
+    perguntar: async () => {
+      chamadas++;
+      return { texto: RESPOSTA, entrada: 2000, saida: 300, custoUsd: 0.00035 };
+    },
+    diario: {
+      dosCartoes: async () => [...registros].reverse(),
+      chamadasDeIaDesde: async () => registros.filter((r) => r.modelo).length,
+      finalDesde: async () => false,
+      gravar: async (r) => void registros.push(r),
+    },
+    simular: (_u, _a, s) => void simulado.push(s),
+  };
+  return { p, gravado, simulado, registros, chamadas: () => chamadas };
+}
+
+beforeEach(() => _zerarRecuoDoOrganizaParaTeste());
+
+test('só no papel: anota antes → depois com a frase e não grava; conversa sem novidade não volta à IA', async () => {
+  const m = mundo('seco');
+  const r = await organizarUnidade(UNIT, 'durante', m.p);
+  assert.equal(r.gravadas, 0);
+  assert.deepEqual(m.gravado, []);
+  assert.deepEqual(m.simulado.map((s) => [s.alvo, s.valor, s.noCartao]), [['queixa', 'dor na lombar', null], ['qualificacao', 'Morno', null]]);
+  assert.match(m.simulado[0].motivo, /Sinto dor na lombar/);
+  await organizarUnidade(UNIT, 'durante', m.p);
+  assert.equal(m.chamadas(), 1);
+});
+
+test('ligado: grava só os campos vazios, e o gravado não alcança evento da Meta', async () => {
+  const m = mundo('ligado');
+  await organizarUnidade(UNIT, 'durante', m.p);
+  assert.deepEqual(m.gravado, [{ queixa: 'dor na lombar', qualificacao: 'Morno' }]);
+  for (const etapa of ['Sofia qualifica', 'Agendado', 'Compareceu']) {
+    assert.deepEqual(eventosAlcancados({ etapa, ...m.gravado[0], cidade: 'X', idade: 40, qualificacao: 'Quente' }), eventosAlcancados({ etapa }));
+  }
+});
+
+test('ligado: relê antes de gravar — o que a Sofia ou a equipe gravou no meio fica', async () => {
+  const m = mundo('ligado', { aoReler: conversa({ custom_attributes: { etapa: 'Sofia qualifica', queixa: 'ciática', qualificacao: 'Quente' } }) });
+  await organizarUnidade(UNIT, 'durante', m.p);
+  assert.deepEqual(m.gravado, []);
+  assert.equal(m.registros.at(-1)!.resultado, 'pulou');
+});
+
+test('conversa ainda quente (menos de 30 min) ou com tudo preenchido não gasta IA', async () => {
+  const cheia = conversa({ custom_attributes: { cidade: 'a', idade: 1, queixa: 'b', qualificacao: 'Frio' } });
+  const m = mundo('ligado', { lista: [conversa({ last_activity_at: AGORA.getTime() / 1000 - 600 }), cheia] });
+  await organizarUnidade(UNIT, 'durante', m.p);
+  assert.equal(m.chamadas(), 0);
+});
+
+test('falha ao gravar deixa linha de erro: conta no teto e para em 3 por dia', async () => {
+  const m = mundo('ligado', { falhaAoGravar: true });
+  for (let i = 0; i < 6; i++) await organizarUnidade(UNIT, 'durante', m.p);
+  assert.equal(m.chamadas(), 3);
+});
+
+test('não toca onde a gravação faria outro caminho mexer em etiqueta ou pausa', () => {
+  aplicarConfigs([SEMENTE_PARAUAPEBAS]);
+  const na3 = (mais: Record<string, unknown>) => motivoParaNaoTocar(conversa({ inbox_id: 3, ...mais }), undefined, AGORA);
+  assert.equal(na3({}), null);
+  assert.equal(na3({ labels: ['ia-pausada'] }), null, 'pausada e aberta: gravar não tira a pausa');
+  assert.ok(na3({ labels: ['nao-lead'] }));
+  assert.match(na3({ labels: ['ia-pausada'], status: 'resolved' })!, /pausada/);
+  assert.match(na3({ labels: ['perdido-outra-cidade'] })!, /Perdido/);
+  assert.match(na3({ status: 'resolved', custom_attributes: {} })!, /falta-etapa/);
+});
+
+test('catálogo: «só no papel» em clínica de conta própria, desligada em Parauapebas', () => {
+  assert.deepEqual(verificarCatalogo(), []);
+  assert.equal(estadoDoAmbiente('doutor-hernia-parauapebas', '', ID_ORGANIZA_CARTAO), 'desligado');
+  aplicarConfigs([SEMENTE_PARAUAPEBAS, { ...SEMENTE_PARAUAPEBAS, slug: 'clinica-teste', contaId: 8, subdominio: 'clinicateste', envSufixo: 'CLINICATESTE', kapsoPhoneNumberId: '1', wabaId: '2', prefixoModelos: 'teste_', caixas: [{ id: 12, tipo: 'cloud' }] }]);
+  assert.equal(estadoDoAmbiente('clinica-teste', '', ID_ORGANIZA_CARTAO), 'seco');
+});
