@@ -519,6 +519,8 @@ test('a regra do João está inteira no preâmbulo e na ferramenta registrar_qua
     assert.match(REGRA_DA_QUALIFICACAO, trecho);
   }
   assert.ok(orientacaoDoCartao({}).includes(REGRA_DA_QUALIFICACAO));
+  // a QUALIFICAÇÃO «Frio» (sem dor) não pode inibir a ETAPA «Frio» de quem tem dor e adiou (é dela que sai o retomar_em)
+  assert.match(orientacaoDoCartao({}), /a etapa «Frio» \(mover_etapa, paciente que adiou\) segue a regra dela, mesmo que ele tenha dor/);
   assert.ok((montar('ligado').por('registrar_qualificacao') as unknown as { description: string }).description.includes(REGRA_DA_QUALIFICACAO));
   await roda({ falas: ['oi'] });
   assert.match(preambuloDaUltimaRodada, /«Novo lead» para «Sofia qualifica»/);
