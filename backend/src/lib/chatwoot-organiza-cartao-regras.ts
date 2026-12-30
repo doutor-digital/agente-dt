@@ -9,10 +9,13 @@
  * A `qualificacaoDoTurno` (chatwoot-sofia-cartao.ts) tem outra regra (turnos e consulta de horários) e está sendo mexida no #921: CONVERGIR as duas depois.
  *
  * O TEXTO PRONTO DO ANÚNCIO («Olá! Tenho hérnia de disco e gostaria de agendar uma consulta!») não prova dor, queixa nem intenção: vale a mesma regra
- * do `preco-depois-da-dor.ts` (só conta o que o paciente disse DEPOIS da 1ª resposta da clínica).
+ * do `preco-depois-da-dor.ts` (só conta o que o paciente disse DEPOIS da 1ª resposta da clínica). É só posição: não há regex que reconheça a frase.
+ *
+ * QUEIXA e MORNO pedem RELATO de sintoma (`clausulaDeSintoma`, o detector da trava do preço): a trava lê `attrs.queixa`, e «vocês tratam hérnia de disco?»
+ * gravado como queixa liberaria o valor na 1ª pergunta.
  */
 import { z } from 'zod';
-import { relatouSintoma } from '../agent/preco-depois-da-dor.js';
+import { clausulaDeSintoma, relatouSintoma } from '../agent/preco-depois-da-dor.js';
 import { valorNaoInformado } from './backfill-campos-regras.js';
 import { conferirFatos, type FatosBrutos, type Situacao } from './organizacao-ia-regras.js';
 import { instrucao, lerFatosBrutos } from './organizacao-ia-leitura.js';
@@ -78,24 +81,22 @@ export function lerResposta(resposta: string): Leitura | null {
   return { base, extras: e.success ? e.data : {} };
 }
 
-/** A frase pronta do anúncio, onde quer que apareça (lembrete antes dela, ou outro anúncio clicado no meio da conversa). Linha já normalizada. */
-const FRASE_PRONTA = /^(ola |oi )?((tenho|estou com) .{0,60} e )?(gostaria|queria) de (agendar|marcar) uma (consulta|avaliacao)$|(tenho interesse e|(gostaria de|queria) mais informacoes|estava navegando|vim pelo (anuncio|site|instagram|facebook))/;
-const eFrasePronta = (linha: string): boolean => {
-  const t = normalizarTexto(linha);
-  // o «quero marcar» solto depois da resposta é intenção de verdade: só a frase inteira do anúncio (com a saudação ou a dor junto) sai
-  return FRASE_PRONTA.test(t) && /^(ola|oi|tenho|estou com|vim|estava)|informac|tenho interesse/.test(t);
-};
-
 /** O que foi dito depois da 1ª resposta da clínica (sem resposta dela ainda, nada: tudo o que há pode ser o texto do anúncio). */
 export function semTextoDoAnuncio(falas: readonly FalaDaConversa[]): FalaDaConversa[] {
   const i = falas.findIndex((f) => f.autor !== 'PACIENTE');
-  if (i < 0) return [];
-  return falas.slice(i + 1).flatMap((f) => {
-    if (f.autor !== 'PACIENTE') return [f];
-    const texto = f.texto.split('\n').filter((l) => !eFrasePronta(l)).join('\n');
-    return texto ? [{ ...f, texto }] : [];
-  });
+  return i < 0 ? [] : falas.slice(i + 1);
 }
+
+/** As frases em que o paciente RELATA sintoma (pergunta não é relato), pelo detector da trava do preço. */
+const relatos = (falas: readonly FalaDaConversa[]): string[] =>
+  falas
+    .filter((f) => f.autor === 'PACIENTE')
+    .flatMap((f) => f.texto.split(/(?<=[.!?;\n])/))
+    .flatMap((frase) => clausulaDeSintoma(frase) ?? []);
+
+/** Prova de INTENÇÃO: um «sim» solto (respondendo «sente dor?») não diz o que o paciente aceitou. */
+const MIN_PALAVRAS_DA_INTENCAO = 2;
+const MIN_LETRAS_DA_INTENCAO = 8;
 
 /** A frase citada foi mesmo escrita pelo paciente? Devolve a frase, ou null. */
 function prova(trecho: string | null | undefined, falas: readonly FalaDaConversa[]): string | null {
@@ -158,7 +159,10 @@ function qualificar(e: Entrada, d: Decisao): void {
   const depois = semTextoDoAnuncio(e.falas);
   const fatos = conferirFatos(base, depois).fatos;
   const todos = conferirFatos(base, e.falas).fatos;
-  const sim = (v: unknown, trecho: string | null | undefined): string | null => (v === 'sim' ? prova(trecho, depois) : null);
+  const sim = (v: unknown, trecho: string | null | undefined): string | null => {
+    const t = normalizarTexto(trecho ?? '');
+    return v === 'sim' && t.length >= MIN_LETRAS_DA_INTENCAO && t.split(' ').length >= MIN_PALAVRAS_DA_INTENCAO ? prova(trecho, depois) : null;
+  };
   const por = (valor: Temperatura, porque: string, trecho: string) => d.achados.push({ campo: 'qualificacao', valor, porque, trecho });
 
   if (fatos.querAvaliar === 'nao' || NAO_E_CASO.has(todos.situacao)) return void d.pulos.push({ oQue: 'qualificacao', porque: 'recusou ou não é caso: a regra não dá valor' });
@@ -172,13 +176,36 @@ function qualificar(e: Entrada, d: Decisao): void {
   // com consulta marcada, Morno ou Frio contradiriam o cartão: fica para quem marcou
   if (consultaDePe(e.attrs, e.hoje) || etapa === 'Agendado' || etapa === 'Confirmado') return;
 
-  const relato = depois.find((f) => f.autor === 'PACIENTE' && relatouSintoma(f.texto));
-  if (fatos.dorTratada !== 'nao' && (fatos.dorTratada === 'sim' || relato)) return void por('Morno', 'contou a dor e segue indeciso', fatos.trechos.dor ?? relato!.texto.slice(0, 160));
+  const relato = relatos(depois)[0];
+  if (fatos.dorTratada !== 'nao' && relato) return void por('Morno', 'contou a dor e segue indeciso', relato.slice(0, 160));
   const curiosidade = sim(x.so_curiosidade, x.trecho_curiosidade);
   // «nao» em dor_tratada é dor que a clínica não trata (há dor): não é o Frio da regra
-  if (!curiosidade || todos.dorTratada !== 'nao_sei' || depois.some((f) => f.autor === 'PACIENTE' && relatouSintoma(f.texto))) return;
+  if (!curiosidade || fatos.dorTratada !== 'nao_sei' || depois.some((f) => f.autor === 'PACIENTE' && relatouSintoma(f.texto))) return;
   if (!e.podeFrio) return void d.pulos.push({ oQue: 'qualificacao', porque: ESPERA_A_VARREDURA_FINAL });
   por('Frio', 'só curiosidade, sem dor', curiosidade);
+}
+
+/**
+ * DESFAZER: do que o diário diz que a automação gravou numa conversa (linhas da mais velha à mais nova), o que ainda está IGUAL no cartão pode ser limpo.
+ * O que alguém trocou depois fica (`trocados`).
+ */
+export function oQueDesfazer(registros: ReadonlyArray<{ resultado: string; plano: unknown; aplicado: unknown }>, attrs: Record<string, unknown>): { limpar: CampoDoOrganiza[]; trocados: CampoDoOrganiza[] } {
+  const escrito = new Map<CampoDoOrganiza, string>();
+  for (const r of registros) {
+    if (r.resultado !== 'aplicou') continue;
+    const feito = (r.aplicado as { feito?: unknown[] } | null)?.feito ?? [];
+    for (const m of (r.plano as { mudancas?: Array<{ campo?: unknown; depois?: unknown }> } | null)?.mudancas ?? []) {
+      const campo = CAMPOS_DO_ORGANIZA.find((c) => c === m.campo);
+      if (campo && feito.includes(campo)) escrito.set(campo, texto(m.depois));
+    }
+  }
+  const limpar: CampoDoOrganiza[] = [];
+  const trocados: CampoDoOrganiza[] = [];
+  for (const [campo, valor] of escrito) {
+    if (vazio(attrs[campo])) continue;
+    (texto(attrs[campo]) === valor ? limpar : trocados).push(campo);
+  }
+  return { limpar, trocados };
 }
 
 export function decidirCartao(e: Entrada): Decisao {
@@ -199,9 +226,17 @@ export function decidirCartao(e: Entrada): Decisao {
     if (i) d.achados.push({ campo: 'idade', valor: i.idade, porque: 'o paciente disse a idade', trecho: i.trecho });
   }
   if (vazio(e.attrs.queixa)) {
-    const f = conferirFatos(base, semTextoDoAnuncio(e.falas)).fatos;
-    if (f.queixa && !valorNaoInformado(f.queixa)) d.achados.push({ campo: 'queixa', valor: f.queixa.slice(0, 140), porque: 'o paciente contou a queixa', trecho: prova(base.trecho_queixa, e.falas) ?? f.trechos.queixa ?? '' });
-    else if (base.queixa && conferirFatos(base, e.falas).fatos.queixa) d.pulos.push({ oQue: 'queixa', porque: 'a queixa só aparece no texto de abertura (anúncio)' });
+    const depois = semTextoDoAnuncio(e.falas);
+    const f = conferirFatos(base, depois).fatos;
+    const alvo = normalizarTexto(base.trecho_queixa ?? '');
+    const relato = alvo
+      ? relatos(depois).find((c) => {
+          const n = normalizarTexto(c);
+          return n.includes(alvo) || alvo.includes(n);
+        })
+      : undefined;
+    if (f.queixa && !valorNaoInformado(f.queixa) && relato) d.achados.push({ campo: 'queixa', valor: f.queixa.slice(0, 140), porque: 'o paciente contou a queixa', trecho: relato.slice(0, 160) });
+    else if (base.queixa && conferirFatos(base, e.falas).fatos.queixa) d.pulos.push({ oQue: 'queixa', porque: 'não há relato de sintoma do paciente depois da 1ª resposta (texto do anúncio ou pergunta)' });
   }
   qualificar(e, d);
   return d;

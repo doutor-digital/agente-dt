@@ -11,6 +11,7 @@ import { prisma } from './prisma.js';
 import { logger } from './logger.js';
 import { estadoDaAutomacao, type Estado } from './automacoes-estado.js';
 import { registrarSimulacao } from './so-no-papel.js';
+import { UNIDADES_DO_ORGANIZA_CARTAO } from './automacoes.js';
 import { fusoDaUnidade } from './fuso.js';
 import { dataLocalISO } from './feriados.js';
 import { chamarAnthropic } from './cadastro-triagem-ia.js';
@@ -21,11 +22,11 @@ import {
   diarioReal, inicioDoDiaLocal, qualRodada, FATOR_FINAL, MAX_IA, MAX_IA_CARTAO_DIA, MAX_IA_UNIDADE_DIA, MAX_LEITURAS, MODELO, PARADA_MS, RODADA_MS,
   type Diario, type Registro, type RespostaDaIa, type Rodada,
 } from './organizacao-ia-worker.js';
-import { UNIDADES_DA_ORGANIZACAO, type ConfigDaUnidade } from './organizacao-ia-config.js';
-import { contaChatwootDoAmbiente, contextoDaCaixa, contextoDoAmbiente, chamar } from '../mcp-remoto/chatwoot.js';
+import type { ConfigDaUnidade } from './organizacao-ia-config.js';
+import { contaChatwootDoAmbiente, contextoDaCaixa, contextoDoAmbiente, chamar, type ContextoChatwoot } from '../mcp-remoto/chatwoot.js';
 import { caixasDaAutomacao, ehUnidadeDemo } from './chatwoot-unidades.js';
 import { paginasDaCaixa } from './chatwoot-caixa-lista.js';
-import { conversaLidaDoChatwoot, portaDoChatwoot, texto } from './chatwoot-porta.js';
+import { conversaLidaDoChatwoot, texto } from './chatwoot-porta.js';
 import { etapasDaCaixa } from './chatwoot-etapas.js';
 import { juntarFalas } from './chatwoot-ia.js';
 import { historicoSilencia, ehArquivo } from './chatwoot-regua.js';
@@ -39,17 +40,23 @@ import type { FalaDaConversa } from './sugestao-motivo.js';
 import { decidirCartao, instrucaoDoOrganiza, lerResposta, temCampoVazio, ESPERA_A_VARREDURA_FINAL, type Achado, type Decisao } from './chatwoot-organiza-cartao-regras.js';
 
 export const ID_ORGANIZA_CARTAO = 'chatwoot-organiza-cartao';
-export const estadoDoOrganiza = (slug: string): Estado => estadoDaAutomacao(slug, ID_ORGANIZA_CARTAO, process.env.CHATWOOT_ORGANIZA_CARTAO_SLUGS);
+/** Fora das unidades do catálogo (`soNasUnidades`) é sempre desligado, mesmo que o `.env` ou uma linha velha digam outra coisa. */
+export const estadoDoOrganiza = (slug: string): Estado =>
+  UNIDADES_DO_ORGANIZA_CARTAO.includes(slug) ? estadoDaAutomacao(slug, ID_ORGANIZA_CARTAO, process.env.CHATWOOT_ORGANIZA_CARTAO_SLUGS) : 'desligado';
 
 const MAX_TOKENS = 900;
 const TIMEOUT_IA_MS = 30_000;
 const JANELA_DURANTE_MS = 24 * 3_600_000;
 const JANELA_FINAL_MS = 72 * 3_600_000;
-const MAX_PAGINAS_DA_LISTA = 10;
+/** a mesma leitura (200 páginas) do worker de eventos: pedindo menos, a nossa tomaria o lugar da guardada e ele releria tudo */
+const MAX_PAGINAS_DA_LISTA = 200;
+const VALIDADE_DA_LISTA_MS = 7 * 60_000;
 const MAX_PAGINAS_DE_MENSAGENS = 5;
 const FALHAS_QUE_ENCERRAM = 3;
 const RECUO_MS = 30 * 60_000;
 const SILENCIO_PARA_FRIO_MS = 3 * 3_600_000;
+/** quem parou por isto é relido na rodada seguinte, mesmo sem mensagem nova */
+export const ATIVIDADE_NOVA = 'houve atividade na conversa enquanto a IA lia';
 
 /** O CRM e a IA atrás de uma porta, para o teste usar os de mentira. */
 export interface Portas {
@@ -57,12 +64,20 @@ export interface Portas {
   estado(slug: string): Estado;
   /** as conversas cruas das caixas da unidade, como o Chatwoot as lista */
   listar(): Promise<any[]>;
-  conversa(id: number, caixa: number): Promise<any>;
   mensagens(id: number, caixa: number): Promise<any[]>;
-  gravar(id: number, caixa: number, atributos: Record<string, unknown>): Promise<void>;
+  /** relê a conversa e, em seguida, grava o que `montar` devolver (só chaves novas; null = nada) */
+  gravar(id: number, caixa: number, montar: (fresca: any) => Record<string, unknown> | null): Promise<void>;
   perguntar(unit: Unit, system: string, user: string): Promise<RespostaDaIa | null>;
   diario: Pick<Diario, 'dosCartoes' | 'chamadasDeIaDesde' | 'finalDesde' | 'gravar'>;
   simular: typeof registrarSimulacao;
+}
+
+/** O Chatwoot SUBSTITUI o objeto de atributos: vai o que a conversa tem AGORA mais as chaves novas, num POST logo depois do GET. */
+export async function gravarNaConversa(ctx: ContextoChatwoot, id: number, montar: (fresca: any) => Record<string, unknown> | null): Promise<void> {
+  const fresca = (await chamar(ctx, 'GET', `conversations/${id}`, { origem: 'organiza-cartao' })) as any;
+  if (Number(fresca?.id) !== id) throw new Error(`conversa ${id} não encontrada no Chatwoot`);
+  const novos = montar(fresca);
+  if (novos) await chamar(ctx, 'POST', `conversations/${id}/custom_attributes`, { corpo: { custom_attributes: { ...(fresca.custom_attributes ?? {}), ...novos } } });
 }
 
 const atividadeMs = (c: any): number => Number(c?.last_activity_at) * 1000 || 0;
@@ -150,7 +165,7 @@ export async function organizarUnidade(unit: Unit, rodada: Rodada, p: Portas): P
     const meus = meusDe(id);
     const ultimo = meus[0];
     const esperavaAFinal = final && ultimo?.motivoPulo === ESPERA_A_VARREDURA_FINAL;
-    const mesmoModo = !!ultimo && ultimo.modo === modo && ultimo.resultado !== 'erro' && !esperavaAFinal;
+    const mesmoModo = !!ultimo && ultimo.modo === modo && ultimo.resultado !== 'erro' && ultimo.motivoPulo !== ATIVIDADE_NOVA && !esperavaAFinal;
     // nada novo desde a última leitura (gravar atributo não mexe em `last_activity_at`)
     if (mesmoModo && ultimo.ultimaMsgEm && atividadeMs(c) <= ultimo.ultimaMsgEm.getTime()) continue;
     if (meus.filter((r) => r.modelo && r.criadoEm >= inicioDoDia).length >= MAX_IA_CARTAO_DIA) continue;
@@ -161,6 +176,9 @@ export async function organizarUnidade(unit: Unit, rodada: Rodada, p: Portas): P
       resumo.lidas++;
       const mensagens = await p.mensagens(id, caixa);
       const falas = falasParaLeitura(mensagens);
+      // a lista pode ter até 7 min: quem manda na hora da última mensagem é o que acabou de ser lido
+      const lidaAte = Math.max(atividadeMs(c), ...mensagens.map((m) => Number(m?.created_at) * 1000 || 0));
+      if (lidaAte > agora.getTime() - parada) continue;
       const ultimaMsgId = String(mensagens.filter((m) => m?.private !== true && (Number(m?.message_type) === 0 || Number(m?.message_type) === 1)).at(-1)?.id ?? 'vazia');
       // a atividade era de outra coisa (etiqueta, atribuição) ou o paciente não escreveu nada: sem IA
       if ((mesmoModo && ultimo.ultimaMsgId === ultimaMsgId) || !falas.some((f) => f.autor === 'PACIENTE')) {
@@ -170,10 +188,14 @@ export async function organizarUnidade(unit: Unit, rodada: Rodada, p: Portas): P
         continue;
       }
       const lida = papeis(c)!;
+      // falha da IA também vai ao diário e conta nos tetos (a chamada pode ter sido cobrada)
+      custo = { ultimaMsgId, modelo: MODELO };
       const r = await p.perguntar(unit, instrucaoDoOrganiza(), montarPedido(falas, { hoje: dataLocalISO(agora, tz), cidadeDoCartao: texto(lida.attrs.cidade) || null, etapa: texto(c.custom_attributes?.etapa), unidade: unit.name }));
       resumo.chamadasIa++;
       if (!r) {
         resumo.erros++;
+        await p.diario.gravar(linha(unit, c, { ...base, ...custo, resultado: 'erro', motivoPulo: 'a IA não respondeu', duracaoMs: Date.now() - inicio }));
+        custo = {};
         if (++falhas >= FALHAS_QUE_ENCERRAM) {
           recuo.set(unit.id, agora.getTime() + RECUO_MS);
           return { ...resumo, encerrou: 'a IA falhou várias vezes seguidas' };
@@ -192,7 +214,7 @@ export async function organizarUnidade(unit: Unit, rodada: Rodada, p: Portas): P
       }
       const decidir = (conversa: any) => {
         const l = papeis(conversa)!;
-        return decidirCartao({ falas, leitura, attrs: l.attrs, contato: contatoDe(conversa), fichaEmTratamento: fichaEmTratamento(contatoDe(conversa)), hoje: dataLocalISO(agora, tz), podeFrio: final && agora.getTime() - atividadeMs(c) >= SILENCIO_PARA_FRIO_MS });
+        return decidirCartao({ falas, leitura, attrs: l.attrs, contato: contatoDe(conversa), fichaEmTratamento: fichaEmTratamento(contatoDe(conversa)), hoje: dataLocalISO(agora, tz), podeFrio: final && agora.getTime() - lidaAte >= SILENCIO_PARA_FRIO_MS });
       };
       let d = decidir(c);
       const motivoPulo = d.pulos.find((x) => x.porque === ESPERA_A_VARREDURA_FINAL)?.porque ?? d.pulos[0]?.porque ?? null;
@@ -207,16 +229,25 @@ export async function organizarUnidade(unit: Unit, rodada: Rodada, p: Portas): P
         continue;
       }
       // ligado: relê e decide de novo sobre o cartão de AGORA (a equipe ou a Sofia podem ter gravado enquanto a IA lia)
-      const fresca = await p.conversa(id, caixa);
-      d = decidir(fresca);
-      const gravar = Object.fromEntries(d.achados.map((a: Achado) => [a.campo, a.valor]));
-      const trava = motivoParaNaoTocar(fresca, { ...(fresca?.custom_attributes ?? {}), ...gravar }, agora);
-      if (trava || !d.achados.length) {
-        await p.diario.gravar(linha(unit, c, { ...chamada, resultado: 'pulou', motivoPulo: trava ?? 'os campos foram preenchidos enquanto a IA lia', plano: planoDoDiario(d) }));
+      if (p.estado(unit.slug) !== 'ligado') return { ...resumo, encerrou: 'a chave foi desligada enquanto a IA lia' };
+      let gravar: Record<string, unknown> = {};
+      let pulou: string | null = null;
+      await p.gravar(id, caixa, (fresca) => {
+        d = decidir(fresca);
+        const novos = Object.fromEntries(d.achados.map((a: Achado) => [a.campo, a.valor]));
+        // o paciente escreveu (ou alguém mexeu) depois da nossa leitura: a Sofia pode estar no turno dela; fica para a próxima rodada
+        pulou =
+          atividadeMs(fresca) > lidaAte
+            ? ATIVIDADE_NOVA
+            : (motivoParaNaoTocar(fresca, { ...(fresca?.custom_attributes ?? {}), ...novos }, agora) ?? (d.achados.length ? null : 'os campos foram preenchidos enquanto a IA lia'));
+        if (pulou) return null;
+        gravar = novos;
+        return novos;
+      });
+      if (pulou) {
+        await p.diario.gravar(linha(unit, c, { ...chamada, resultado: 'pulou', motivoPulo: pulou, plano: planoDoDiario(d) }));
         continue;
       }
-      if (p.estado(unit.slug) !== 'ligado') return { ...resumo, encerrou: 'a chave foi desligada enquanto a IA lia' };
-      await p.gravar(id, caixa, gravar);
       resumo.gravadas++;
       await p.diario.gravar(linha(unit, c, { ...chamada, resultado: 'aplicou', motivoPulo, plano: planoDoDiario(d), aplicado: { feito: Object.keys(gravar), falhou: [] } }));
       logger.info({ unit: unit.slug, conversa: id, campos: Object.keys(gravar) }, 'organiza-cartao: cartão preenchido');
@@ -247,12 +278,11 @@ export function portasReais(slug: string): Portas | null {
     async listar() {
       const todas: any[] = [];
       for (const caixa of caixas) {
-        const r = await paginasDaCaixa(ctxDe(caixa), caixa, { maxPaginas: MAX_PAGINAS_DA_LISTA, validadeMs: 60_000, origem: 'organiza-cartao' });
+        const r = await paginasDaCaixa(ctxDe(caixa), caixa, { maxPaginas: MAX_PAGINAS_DA_LISTA, validadeMs: VALIDADE_DA_LISTA_MS, origem: 'organiza-cartao' });
         todas.push(...(r.paginas.flat() as any[]));
       }
       return todas;
     },
-    conversa: (id, caixa) => chamar(ctxDe(caixa), 'GET', `conversations/${id}`, { baixa: true, origem: 'organiza-cartao' }),
     async mensagens(id, caixa) {
       // o Chatwoot devolve 20 por vez, das mais novas para trás: é preciso o começo para saber o que é o texto do anúncio
       let todas: any[] = [];
@@ -265,7 +295,7 @@ export function portasReais(slug: string): Portas | null {
       }
       return todas;
     },
-    gravar: (id, caixa, atributos) => portaDoChatwoot(ctxDe(caixa)).gravarAtributos(id, atributos),
+    gravar: (id, caixa, montar) => gravarNaConversa(ctxDe(caixa), id, montar),
     async perguntar(unit, system, user) {
       const r = await chamarAnthropic(unit, { modelo: MODELO, maxTokens: MAX_TOKENS, timeoutMs: TIMEOUT_IA_MS, system, user });
       if (!r.ok) {
@@ -286,8 +316,7 @@ export async function varrerOrganiza(): Promise<void> {
   if (rodando) return;
   rodando = true;
   try {
-    const slugs = [...new Set(Object.values(caixasDaAutomacao(ID_ORGANIZA_CARTAO)))]// Salto e Tatuí têm a organização deles (Kommo) e o diário é por unidade: as duas não podem dividi-lo
-      .filter((s) => !ehUnidadeDemo(s) && !(UNIDADES_DA_ORGANIZACAO as readonly string[]).includes(s) && estadoDoOrganiza(s) !== 'desligado');
+    const slugs = [...new Set(Object.values(caixasDaAutomacao(ID_ORGANIZA_CARTAO)))].filter((s) => !ehUnidadeDemo(s) && estadoDoOrganiza(s) !== 'desligado');
     for (const slug of slugs) {
       try {
         const portas = portasReais(slug);

@@ -150,6 +150,12 @@ export const UNIDADES_DA_REGRA_DO_NAO_PROMETER_RETORNO: readonly string[] = [
  */
 export const UNIDADES_FORA_DA_REGRA_DA_EQUIPE: readonly string[] = ['doutor-hernia-caxias', 'doutor-hernia-petropolis'];
 
+/** Onde a `chatwoot-organiza-cartao` vale: o extrator é de coluna, então o Instituto Trauma (e Salto/Tatuí, que têm a organização no Kommo) ficam fora. */
+export const UNIDADES_DO_ORGANIZA_CARTAO: readonly string[] = [
+  'doutor-hernia-parauapebas', 'doutor-hernia-imperatriz', 'doutor-hernia-maraba', 'doutor-hernia-balsas',
+  'doutor-hernia-araguaina', 'doutor-hernia-rioverde', 'doutor-hernia-acailandia', 'doutor-hernia-canaa',
+];
+
 export const AUTOMACOES: readonly Automacao[] = [
   // ── movem cartão ────────────────────────────────────────────────────────────────────────────
   {
@@ -2208,12 +2214,13 @@ export const AUTOMACOES: readonly Automacao[] = [
     oQueFaz:
       'Quando a conversa do CRM fica parada uns 30 minutos (e numa varredura no fim do expediente) um modelo barato extrai fatos com a frase do paciente e o código preenche SÓ campo vazio da conversa: cidade, idade, queixa e qualificação (Quente = pediu horário, aceitou agendar ou perguntou preço e dia; Morno = contou a dor e segue indeciso; Frio = só curiosidade, sem dor, e só na varredura final). Em «só no papel» não grava: anota antes → depois e a frase.',
     pegadinha:
-      'Não muda etapa, etiqueta nem pausa, não manda mensagem, não toca no Kommo e não dispara evento da Meta. A frase pronta do anúncio não prova dor, queixa nem intenção. Não relê conversa sem mensagem nova; até 3 leituras de IA por conversa e 400 por unidade por dia; nasce em «só no papel» nas clínicas de conta própria (e a IA já roda, por centavos) e desligada em Parauapebas. Caixa com lista de automações precisa citar `chatwoot-organiza-cartao`. ATENÇÃO: «Quente» gravado aqui vale como o da Sofia — com a régua ligada, a conversa parada há 3 h gera o aviso interno de lead quente à gerente.',
+      'Não muda etapa, etiqueta nem pausa, não manda mensagem, não toca no Kommo e não dispara evento da Meta. A frase pronta do anúncio não prova dor, queixa nem intenção. Não relê conversa sem mensagem nova; até 3 leituras de IA por conversa e 400 por unidade por dia; vale só em Parauapebas e nas 7 (Imperatriz, Marabá, Balsas, Araguaína, Rio Verde, Açailândia, Canaã); nasce em «só no papel» nas de conta própria (e a IA já roda, por centavos) e desligada em Parauapebas. Caixa com lista de automações precisa citar `chatwoot-organiza-cartao`. ATENÇÃO: «Quente» gravado aqui vale como o da Sofia — com a régua ligada, a conversa parada há 3 h gera o aviso interno de lead quente à gerente.',
     risco: 'escreve-campo',
     temSeco: true,
     exigeSecoAntes: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/chatwoot-organiza-cartao.ts',
+    soNasUnidades: UNIDADES_DO_ORGANIZA_CARTAO,
   },
   {
     id: 'chatwoot-lista-faltam-dados',
