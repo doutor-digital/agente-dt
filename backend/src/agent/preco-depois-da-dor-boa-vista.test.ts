@@ -254,6 +254,7 @@ test('Boa Vista, quem insiste no valor sem ter contado a dor: valor + vaga com o
   const falas = [P('Vocês atendem pelo plano? Quanto fica a consulta?'), IA('É particular. Onde dói e há quanto tempo?'), P('Só quero saber quanto fica a consulta')];
   const b = renderPrecoInsistido(falas, { frase: fraseDoValorDaConsulta(unidadeBoaVista()), doisHorarios: true, taxaObrigatoria: true });
   assert.match(b, /DOIS horários reais/);
+  assert.match(b, /COMEÇA pelo valor/);
   assert.match(b, /NÃO pergunte dela/);
   assert.match(b, /vai SÓ essa pergunta, sem horário nem Pix/);
   assert.match(b, /não ofereça horários de novo/);
