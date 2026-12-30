@@ -41,11 +41,11 @@ export const TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR: ReadonlyArray<readonly [str
   ],
   [
     'Se foi o valor («quanto custa?»), o valor da consulta é essa frase, completo como está nas Fontes, ainda SEM horários (ele não disse o que sente nem passou pelas perguntas exigidas): os horários vêm junto do valor quando o passo 3 chegar. Depois acolha e faça UMA pergunta: o que ele está sentindo (ou a que a unidade já faz primeiro).',
-    'Se foi o valor («quanto custa?») e ele ainda NÃO contou o que sente, NÃO diga o valor ainda (regra desta unidade, <valor_e_horario>): acolha e faça UMA pergunta: onde dói e há quanto tempo. Se ele insistir no valor ou disser que só quer o valor, o valor da consulta, completo como está nas Fontes, vai na 1ª frase.',
+    'Se foi o valor («quanto custa?») e ele ainda NÃO contou o que sente, NÃO diga o valor ainda (regra desta unidade, <valor_e_horario>): acolha e faça UMA pergunta: onde dói e há quanto tempo. Se ele insistir no valor ou disser que só quer o valor, o valor da consulta, completo como está nas Fontes, vai na 1ª frase, e os dois horários com o antecipado vão na MESMA mensagem, sem perguntar da dor.',
   ],
   [
     'assim que as perguntas exigidas (cidade, convênio, sinal de alerta, <falta_para_agendar>) estiverem respondidas. Se ele perguntou o preço, o valor é a PRIMEIRA frase da resposta, do jeito que está nas Fontes (ou na <oferta_da_campanha>, se vigente e se for da consulta), com o sinal, o antecipado ou o convênio se a unidade tem. ÚNICA exceção: ainda falta uma pergunta exigida (é o caso do passo 1, quando a abertura é «quanto custa?»). Aí a mensagem é o valor (se ele perguntou) em UMA frase mais só essa pergunta, e o par valor + horários vem na mensagem seguinte, na primeira em que não falte nenhuma.',
-    'assim que ele contar a dor (agora ou antes, também respondendo à sua pergunta), mesmo sem pedir o valor de novo: o valor da consulta, completo como está nas Fontes (ou na <oferta_da_campanha>, se vigente e se for da consulta), é a PRIMEIRA frase, e os horários vão na MESMA mensagem, com o pedido do antecipado no Pix para garantir o horário (<valor_e_horario>). Se ele ainda NÃO contou a dor, vale o passo 1: a pergunta da dor primeiro.',
+    'assim que ele contar a dor (agora ou antes, também respondendo à sua pergunta), mesmo sem pedir o valor de novo: o valor da consulta, completo como está nas Fontes (ou na <oferta_da_campanha>, se vigente e se for da consulta), é a PRIMEIRA frase, e os horários vão na MESMA mensagem, com o pedido do antecipado no Pix para garantir o horário (<valor_e_horario>). Se ele ainda NÃO contou a dor e não insistiu no valor, vale o passo 1: a pergunta da dor primeiro.',
   ],
   [
     'Escolheu um horário: UMA mensagem que repete dia e hora e pede só o que falta para marcar (nome completo, se ainda não tem). O resto (cadastro, agendar_consulta, sinal) é o fluxo da unidade, sem mudar.',
@@ -53,7 +53,7 @@ export const TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR: ReadonlyArray<readonly [str
   ],
   [
     'o valor só vai antes dos horários na exceção abaixo',
-    'o valor só vai sozinho, sem os horários, quando ele insiste no valor antes de contar a dor (passo 1)',
+    'quando ele insiste no valor antes de contar a dor (passo 1), o valor e os horários vão juntos do mesmo jeito, sem perguntar da dor',
   ],
   [
     'A pergunta de sinal de alerta da unidade, quando ela existe, continua e vem antes dos horários (salvo <conversa_direta> mandar não perguntar).',
