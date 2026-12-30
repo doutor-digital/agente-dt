@@ -109,6 +109,7 @@ import { contaChatwootDoAmbiente, criarContextoChatwoot } from './mcp-remoto/cha
 import { startCrmTarefasWorker, stopCrmTarefasWorker } from './lib/crm-tarefas-worker.js';
 import { startCrmDemoraWorker, stopCrmDemoraWorker } from './lib/crm-demora-worker.js';
 import { startListaFaltamDadosWorker, stopListaFaltamDadosWorker } from './lib/chatwoot-faltam-dados-worker.js';
+import { startChatwootOrganizaCartaoWorker, stopChatwootOrganizaCartaoWorker } from './lib/chatwoot-organiza-cartao.js';
 import { startFotosContatosWorker, stopFotosContatosWorker } from './lib/chatwoot-fotos-contatos.js';
 import { paginaTarefasHandler } from './controllers/tarefas.controller.js';
 import { paginaMetricasHandler } from './controllers/metricas-v1.controller.js';
@@ -408,6 +409,7 @@ async function main(): Promise<void> {
       iniciarFotosDosGrupos(); // fotos dos Grupos do CRM (grupo e quem escreve): sem nenhuma unidade com a chave `chatwoot-grupos` ligada nada roda; 1 consulta a cada 4 s, teto por hora
       startFotosContatosWorker(); // fotos dos contatos (WhatsApp) pela Evolution da unidade: nasce desligado (CHATWOOT_FOTOS_CONTATOS_CONTAS vazia); com a conta e sem MODO=ligado só conta (seco)
       startListaFaltamDadosWorker(); // lista diária «Faltam dados» no grupo da clínica: nasce desligada (chave por unidade), manda WhatsApp só ligada
+      startChatwootOrganizaCartaoWorker(); // preenche campos vazios do cartão do CRM: nasce em «só no papel» nas contas próprias
       startChatwootAgendaWorker();
       startChatwootConversaDoLembreteWorker(); // abre a conversa de quem tem consulta e não tem conversa (unidade fora da Kommo): chave própria, passa pelo seco (conta própria nasce no papel); só abre com a régua e a agenda LIGADAS
       startCrmAvisosWorker(); // o SINO de avisos do CRM: lê as conversas abertas e grava os avisos novos (só leitura no Chatwoot); sem CRM_AVISOS_CONTAS não faz nada
@@ -464,6 +466,7 @@ async function main(): Promise<void> {
       stopCrmTarefasWorker();
       stopCrmDemoraWorker();
       stopListaFaltamDadosWorker();
+      stopChatwootOrganizaCartaoWorker();
       stopFotosContatosWorker();
       pararFotosDosGrupos();
       pararImportacoesPendentes();
