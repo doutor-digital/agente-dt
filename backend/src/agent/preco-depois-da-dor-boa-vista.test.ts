@@ -29,7 +29,7 @@ import { renderRoteiroDeConversa, roteiroDeConversaDaUnidade, TROCAS_DO_ROTEIRO_
 import { renderFaltaParaAgendar } from './falta-para-agendar.js';
 import { regrasDeCondutaNoPreambulo } from '../lib/chatwoot-sofia-conduta.js';
 import { FERRAMENTAS_DO_CHATWOOT } from '../lib/chatwoot-sofia.js';
-import { textoDaEtapaNoPrompt } from './etapa-da-conversa.js';
+import { proximoPassoDoJeito, textoDaEtapaNoPrompt } from './etapa-da-conversa.js';
 import { renderPrecoInsistido } from './preco-insistido.js';
 import type { Fala } from './repeticao.js';
 
@@ -248,6 +248,32 @@ test('<preco_insistido> em Boa Vista: a frase de Boa Vista e o pedido do antecip
   assert.doesNotMatch(b, FRASE_DA_SUZANNE);
   const deSempre = renderPrecoInsistido(falas, { frase: 'R$ 350 no dia, ou R$ 250 pagando antes no Pix', doisHorarios: true });
   assert.doesNotMatch(deSempre, /pedido do antecipado/);
+});
+
+test('Boa Vista, quem insiste no valor sem ter contado a dor: valor + vaga com o sinal na mesma mensagem, sem repetir a pergunta da dor (bateria de 29/12)', () => {
+  const falas = [P('Vocês atendem pelo plano? Quanto fica a consulta?'), IA('É particular. Onde dói e há quanto tempo?'), P('Só quero saber quanto fica a consulta')];
+  const b = renderPrecoInsistido(falas, { frase: fraseDoValorDaConsulta(unidadeBoaVista()), doisHorarios: true, taxaObrigatoria: true });
+  assert.match(b, /DOIS horários reais/);
+  assert.match(b, /COMEÇA pelo valor/);
+  assert.match(b, /NÃO pergunte dela/);
+  assert.match(b, /vai SÓ essa pergunta, sem horário nem Pix/);
+  assert.match(b, /não ofereça horários de novo/);
+  // o bloco da etapa, que fecha o prompt, libera a vaga nas mesmas exceções (e só com a taxa)
+  for (const etapa of ['acolher', 'qualificar'] as const) {
+    const com = proximoPassoDoJeito(etapa, { ...CONVERSA_PADRAO, valorEHorario: true, taxaObrigatoria: true }) ?? '';
+    assert.match(com, /NÃO pergunte da dor: depois do valor vão os DOIS horários/, etapa);
+    assert.doesNotMatch(proximoPassoDoJeito(etapa, { ...CONVERSA_PADRAO, valorEHorario: true }) ?? '', /NÃO pergunte da dor: depois do valor/, etapa);
+  }
+  assert.doesNotMatch(b, /UMA pergunta curta sobre a dor/);
+  // sem a taxa (as da Suzanne) o bloco não muda
+  assert.match(renderPrecoInsistido(falas, { frase: 'R$ 350', doisHorarios: true }), /UMA pergunta curta sobre a dor, se você ainda não sabe/);
+  // o <valor_e_horario> e o roteiro, que vão no mesmo prompt, dizem o mesmo
+  const jeito = { ...CONVERSA_PADRAO, valorEHorario: true };
+  assert.match(renderValorEHorario({ ...jeito, taxaObrigatoria: true }), /SEM pergunta sobre a dor/);
+  assert.doesNotMatch(renderValorEHorario(jeito), /SEM pergunta sobre a dor/);
+  const roteiro = TROCAS_DO_ROTEIRO_COM_A_REGRA_DO_VALOR.reduce((t, [de, para]) => t.replace(de, () => para), renderRoteiroDeConversa());
+  assert.doesNotMatch(roteiro, /sozinho, sem os horários/);
+  assert.match(roteiro, /o valor e os horários vão juntos do mesmo jeito, sem perguntar da dor/);
 });
 
 // ── 4. o prompt composto: a chave ligada não contradiz a taxa obrigatória ───────────────────────────────

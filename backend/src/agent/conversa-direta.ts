@@ -287,7 +287,7 @@ export function renderValorEHorario(j: JeitoDaConversa, frase?: string | null): 
 <falta_para_agendar>, o roteiro e os modelos de mensagem quando falam de preço ou de perguntas depois da dor.)
 - PERGUNTOU O VALOR DA CONSULTA E VOCÊ AINDA NÃO SABE O QUE ELE SENTE: acolha e faça UMA pergunta sobre a dor (onde dói
   e há quanto tempo). Uma só, sem o valor ainda. EXCEÇÕES — 2ª pergunta do preço, ou ele pediu só o valor ("só quero o
-  valor", "não quero contar"): valor na 1ª frase (siga <preco_insistido>), depois os 2 horários.
+  valor", "não quero contar"): valor na 1ª frase (siga <preco_insistido>), depois os 2 horários.${taxa ? ' Vão na MESMA mensagem, com o pedido do antecipado do item 3, e SEM pergunta sobre a dor.' : ''}
 - ELE JÁ CONTOU A DOR — na MESMA mensagem em que pergunta o preço ("tenho hérnia na lombar e dói pra andar, quanto
   custa?"), antes, ou respondendo à sua pergunta: você JÁ sabe a queixa. Na MESMA mensagem, nesta ordem:
   1. uma frase curta que acolhe com as palavras dele (sem perguntar da dor de novo);
