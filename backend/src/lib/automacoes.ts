@@ -2710,7 +2710,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     oQueFaz:
       'Antes de a régua, as retomadas, o encerramento, as rotinas ou o aviso de espera falarem com o paciente, o portão lê a conversa de verdade (última fala do paciente, da equipe — inclusive o celular —, da Sofia e dos robôs, a pausa), a agenda da franquia e o que o sistema já mandou, e decide MANDAR, ADAPTAR (a Sofia escreve uma continuação que lê o histórico, ou um template coerente) ou CALAR. Nada de «encerrado» com consulta marcada, com a Sofia conversando, com a pausa humana ou com o paciente falando por último; nenhum robô fala por cima de outro que falou há menos de 6 h sem resposta. Lembretes de consulta também passam, mas NUNCA deixam de sair: na janela de 24 h a Sofia continua a conversa trazendo data, hora e endereço (senão vai o pronto); fora dela espera 6 h e manda o template; a menos de 2 h da consulta vai o pronto.',
     pegadinha:
-      'NASCE DESLIGADA e SÓ EXISTE NA PARAUAPEBAS (as outras mostram «fora»). «Só no papel»: o portão roda para cada envio que ia sair e REGISTRA a decisão em `chatwoot_regua_disparo` (regra `cerebro:<regra>`; o envio segue igual; o texto que a Sofia adaptaria é gerado, até 3 por ciclo — gasta modelo). Ligada: aplica; sem texto da Sofia (desligada, falha, teto do ciclo) o texto pronto NÃO sai e a mensagem espera o próximo ciclo. Depende da régua e, para adaptar, da Sofia do CRM LIGADA. Compare com `tsx src/scripts/um-cerebro-relatorio.ts` antes de ligar. A etapa do cartão NÃO é trocada nesta fase: só se registra a divergência etapa × estado real. A resposta da Sofia a quem volta de «Perdido» (`chatwoot-sofia-resgate`) não passa por aqui: o paciente falou por último e ela já lê o histórico.',
+      'NASCE DESLIGADA e SÓ EXISTE em Parauapebas e nas 7 que saíram do Kommo para o CRM em dezembro (Imperatriz, Marabá, Balsas, Araguaína, Rio Verde, Açailândia, Canaã; as outras mostram «fora»). «Só no papel»: o portão roda para cada envio que ia sair e REGISTRA a decisão em `chatwoot_regua_disparo` (regra `cerebro:<regra>`; o envio segue igual; o texto que a Sofia adaptaria é gerado, até 3 por ciclo — gasta modelo). Ligada: aplica; sem texto da Sofia (desligada, falha, teto do ciclo) o texto pronto NÃO sai e a mensagem espera o próximo ciclo. Depende da régua e, para adaptar, da Sofia do CRM LIGADA. Compare com `tsx src/scripts/um-cerebro-relatorio.ts` antes de ligar. A etapa do cartão NÃO é trocada nesta fase: só se registra a divergência etapa × estado real. A resposta da Sofia a quem volta de «Perdido» (`chatwoot-sofia-resgate`) não passa por aqui: o paciente falou por último e ela já lê o histórico.',
     risco: 'manda-mensagem',
     temSeco: true,
     exigeSecoAntes: true,
@@ -2733,7 +2733,7 @@ export const AUTOMACOES: readonly Automacao[] = [
     exigeSecoAntes: true,
     quandoVazio: 'desligado',
     arquivo: 'src/lib/chatwoot-trava-horario.ts',
-    soNasUnidades: ['doutor-hernia-parauapebas'],
+    soNasUnidades: ['doutor-hernia-parauapebas', 'doutor-hernia-imperatriz', 'doutor-hernia-maraba', 'doutor-hernia-balsas', 'doutor-hernia-araguaina', 'doutor-hernia-rioverde', 'doutor-hernia-acailandia', 'doutor-hernia-canaa'],
   },
   // ── RÉGUA SEM RETOMADA PARA CANDIDATO A VAGA (piloto Parauapebas) ─────────────────────────────
   {

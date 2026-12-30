@@ -95,14 +95,14 @@ function lacoDeMentira(t: TravaDaResposta | undefined, historico: BaseMessage[],
 
 // ── o catálogo e o estado ────────────────────────────────────────────────────────────────────────────
 
-test('catálogo: nasce DESLIGADA, só no papel antes de ligar, só em Parauapebas', () => {
+test('catálogo: nasce DESLIGADA, só no papel antes de ligar, só em Parauapebas e nas 7 que saíram do Kommo', () => {
   const a = AUTOMACOES.find((x) => x.id === ID_TRAVA_HORARIO);
   assert.ok(a, 'a automação está no catálogo');
   assert.equal(a.quandoVazio, 'desligado');
   assert.equal(a.temSeco, true);
   assert.equal(a.exigeSecoAntes, true);
-  assert.deepEqual(a.soNasUnidades, ['doutor-hernia-parauapebas']);
-  assert.deepEqual(UNIDADES_DA_TRAVA, ['doutor-hernia-parauapebas']);
+  assert.deepEqual(a.soNasUnidades, ['doutor-hernia-parauapebas', 'doutor-hernia-imperatriz', 'doutor-hernia-maraba', 'doutor-hernia-balsas', 'doutor-hernia-araguaina', 'doutor-hernia-rioverde', 'doutor-hernia-acailandia', 'doutor-hernia-canaa']);
+  assert.deepEqual(UNIDADES_DA_TRAVA, a.soNasUnidades, 'o código e a tela dizem as mesmas unidades');
   assert.equal(a.chave, 'CHATWOOT_TRAVA_HORARIO_SLUGS');
 });
 
@@ -110,7 +110,10 @@ test('estado: sem chave = desligado; na lista = ligado; FORA do piloto é sempre
   assert.equal(estadoDaTravaDoHorario('doutor-hernia-parauapebas', {}), 'desligado');
   assert.equal(estadoDaTravaDoHorario('doutor-hernia-parauapebas', { CHATWOOT_TRAVA_HORARIO_SLUGS: 'doutor-hernia-parauapebas' }), 'ligado');
   assert.equal(estadoDaTravaDoHorario('doutor-hernia-salto', { CHATWOOT_TRAVA_HORARIO_SLUGS: 'doutor-hernia-salto,doutor-hernia-parauapebas' }), 'desligado');
-  assert.equal(estadoDaTravaDoHorario('doutor-hernia-araguaina', { CHATWOOT_TRAVA_HORARIO_SLUGS: '*' }), 'desligado');
+  assert.equal(estadoDaTravaDoHorario('doutor-hernia-recife', { CHATWOOT_TRAVA_HORARIO_SLUGS: '*' }), 'desligado');
+  // as 7 que saíram do Kommo em dezembro: valem como Parauapebas (sem chave = desligado; na lista = ligado)
+  assert.equal(estadoDaTravaDoHorario('doutor-hernia-araguaina', {}), 'desligado');
+  assert.equal(estadoDaTravaDoHorario('doutor-hernia-araguaina', { CHATWOOT_TRAVA_HORARIO_SLUGS: 'doutor-hernia-araguaina' }), 'ligado');
 });
 
 // ── chave desligada = idêntico a hoje ────────────────────────────────────────────────────────────────
