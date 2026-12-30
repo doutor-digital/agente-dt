@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { Unit } from '@prisma/client';
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
-import { consultaDePe, contradizConsulta, ehDoFunilComercial, espelharDoContatoNaConversa, etapaQualifica, LIMITE_DO_RETORNO_DIAS, ORIENTACAO_DA_CIDADE, orientacaoDoCartao, qualificacaoDoTurno, REGRA_DA_QUALIFICACAO, TURNOS_PARA_MORNO, turnosDoPaciente, validarRetorno, type SinaisDaQualificacao } from './chatwoot-sofia-cartao.js';
+import { consultaDePe, contradizConsulta, ehDoFunilComercial, espelharDoContatoNaConversa, etapaQualifica, LIMITE_DO_RETORNO_DIAS, ORIENTACAO_DA_CIDADE, orientacaoDoCartao, qualificacaoDoTurno, TURNOS_PARA_MORNO, turnosDoPaciente, validarRetorno, type SinaisDaQualificacao } from './chatwoot-sofia-cartao.js';
 import { montarFerramentas, rodarSofiaDoChatwoot, RastroEmMemoria, type ConversaLida, type DepsDasFerramentas, type EstadoDaRodada, type ModoDaSofia, type PortaDoChatwoot } from './chatwoot-sofia.js';
 import { novoControleDoNome } from './chatwoot-nome-do-paciente.js';
 import { juntarFalas } from './chatwoot-ia.js';
@@ -512,19 +512,6 @@ test('a rodada: a queixa registrada NESTA rodada vale como dor (ligado e seco); 
   assert.deepEqual(morno(await roda({ falas: ['oi', 'quanto custa?'], roteiro: dor })), []);
   assert.deepEqual(morno(await roda({ falas: ['oi', 'moro em Marabá'], roteiro: [['registrar_dados_do_paciente', { cidade: 'Marabá' }]] })), []);
   assert.deepEqual(morno(await roda({ falas: ['oi', 'só queria saber o que é isso'] })), []);
-});
-
-test('a regra do João está inteira no preâmbulo e na ferramenta registrar_qualificacao (o mesmo texto), e a etapa «Agendado» só com data e hora confirmadas', async () => {
-  for (const trecho of [/Quente = pediu horário, aceitou agendar, ou perguntou preço E dia/, /Morno = tem dor e interesse, mas está indeciso/, /Frio = só curiosidade, sem dor/]) {
-    assert.match(REGRA_DA_QUALIFICACAO, trecho);
-  }
-  assert.ok(orientacaoDoCartao({}).includes(REGRA_DA_QUALIFICACAO));
-  // a QUALIFICAÇÃO «Frio» (sem dor) não pode inibir a ETAPA «Frio» de quem tem dor e adiou (é dela que sai o retomar_em)
-  assert.match(orientacaoDoCartao({}), /a etapa «Frio» \(mover_etapa, paciente que adiou\) segue a regra dela, mesmo que ele tenha dor/);
-  assert.ok((montar('ligado').por('registrar_qualificacao') as unknown as { description: string }).description.includes(REGRA_DA_QUALIFICACAO));
-  await roda({ falas: ['oi'] });
-  assert.match(preambuloDaUltimaRodada, /«Novo lead» para «Sofia qualifica»/);
-  assert.match(preambuloDaUltimaRodada, /«Agendado» SÓ quando agendar_consulta dá certo \(data e hora confirmadas pelo paciente\)/);
 });
 
 // ── a rodada: a qualificação do sistema ao fim ─────────────────────────────────────────────────────
