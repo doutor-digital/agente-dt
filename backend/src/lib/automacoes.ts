@@ -121,7 +121,8 @@ export function unidadeTemATravaDoValor(slug: string | null | undefined): boolea
 
 /**
  * Regra da Suzanne (22/12/2026): a IA NÃO promete «vou confirmar / te retorno / volto em instantes»; quando não sabe, avisa que vai pedir pra equipe responder e passa a conversa.
- * Vale só nas 9 unidades dela e nas gêmeas `-resgate` (decisão do João, 23/12). FORA, de propósito: Salto e Tatuí (Dra. Luana), Caxias, Petrópolis e as outras clínicas — nelas o texto
+ * Vale só nas 9 unidades dela e nas gêmeas `-resgate` (decisão do João, 23/12) e, desde 31/12, em Recife (a clínica reclamou em 23–24/12 e de 28 a 30/12 a Sofia ainda prometeu «já te retorno»,
+ * porque o prompt mandava dizer «vou confirmar isso com a equipe e te retorno»; Recife não tem gêmea `-resgate` em `units`). FORA, de propósito: Salto e Tatuí (Dra. Luana), Caxias, Petrópolis e as outras clínicas — nelas o texto
  * é byte a byte o de antes. Lista PRÓPRIA (não é a do preço): as duas regras podem andar separadas. Quem consulta é `agent/sem-promessa-de-retorno.ts`.
  */
 export const UNIDADES_DA_REGRA_DO_NAO_PROMETER_RETORNO: readonly string[] = [
@@ -133,6 +134,7 @@ export const UNIDADES_DA_REGRA_DO_NAO_PROMETER_RETORNO: readonly string[] = [
   'doutor-hernia-maraba',
   'doutor-hernia-parauapebas',
   'doutor-hernia-porto',
+  'doutor-hernia-recife',
   'doutor-hernia-rioverde',
   'acailandia-resgate',
   'araguaina-resgate',

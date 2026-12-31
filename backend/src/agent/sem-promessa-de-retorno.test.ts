@@ -22,14 +22,17 @@ const DENTRO = [
   'doutor-hernia-parauapebas', 'doutor-hernia-porto', 'doutor-hernia-rioverde',
   'acailandia-resgate', 'araguaina-resgate', 'balsas-resgate', 'canaa-resgate', 'imperatriz-resgate', 'maraba-resgate', 'parauapebas-resgate', 'porto-resgate',
 ];
+/** Entrou depois, por decisão própria (31/12): Recife não está na regra do preço e não tem gêmea `-resgate`. */
+const DENTRO_SO_NO_RETORNO = ['doutor-hernia-recife'];
 const FORA = ['doutor-hernia-salto', 'doutor-hernia-tatui', 'doutor-hernia-caxias', 'doutor-hernia-petropolis', 'doutor-hernia-timbo', 'salto-resgate', 'tatui-resgate', 'qualquer-coisa', '', null, undefined];
 
-test('o escopo é exatamente as 9 unidades da Suzanne e as gêmeas -resgate delas; Salto e Tatuí ficam de fora', () => {
-  assert.deepEqual([...UNIDADES_DA_REGRA_DO_NAO_PROMETER_RETORNO].sort(), [...DENTRO].sort());
-  for (const s of DENTRO) assert.equal(semPromessaDeRetorno(s), true, s);
+test('o escopo é as 9 unidades da Suzanne, as gêmeas -resgate delas e Recife; Salto e Tatuí ficam de fora', () => {
+  assert.deepEqual([...UNIDADES_DA_REGRA_DO_NAO_PROMETER_RETORNO].sort(), [...DENTRO, ...DENTRO_SO_NO_RETORNO].sort());
+  for (const s of [...DENTRO, ...DENTRO_SO_NO_RETORNO]) assert.equal(semPromessaDeRetorno(s), true, s);
   for (const s of FORA) assert.equal(semPromessaDeRetorno(s), false, String(s));
-  // a mesma população da regra do preço (decisão do João), mas lista própria: as duas podem andar separadas
-  assert.deepEqual([...UNIDADES_DA_REGRA_DO_NAO_PROMETER_RETORNO].sort(), [...UNIDADES_DA_REGRA_DE_PRECO].sort());
+  // a mesma população da regra do preço (decisão do João), MENOS Recife (só na do retorno): lista própria, as duas andam separadas
+  assert.deepEqual([...UNIDADES_DA_REGRA_DO_NAO_PROMETER_RETORNO].filter((s) => !DENTRO_SO_NO_RETORNO.includes(s)).sort(), [...UNIDADES_DA_REGRA_DE_PRECO].sort());
+  assert.equal(UNIDADES_DA_REGRA_DE_PRECO.includes('doutor-hernia-recife'), false, 'Recife NÃO entra na regra do preço por este PR');
 });
 
 test('cada frase tem as duas versões: fora do escopo sai a de ANTES (idêntica), dentro sai a nova', () => {
@@ -38,7 +41,7 @@ test('cada frase tem as duas versões: fora do escopo sai a de ANTES (idêntica)
   for (const f of todas) {
     assert.notEqual(f.antes, f.depois, `${f.chave}: antes e depois iguais não faz sentido`);
     for (const s of FORA) assert.equal(fraseDaUnidade(s, f.chave), f.antes, `${f.chave} em ${String(s)}`);
-    for (const s of DENTRO) assert.equal(fraseDaUnidade(s, f.chave), f.depois, `${f.chave} em ${s}`);
+    for (const s of [...DENTRO, ...DENTRO_SO_NO_RETORNO]) assert.equal(fraseDaUnidade(s, f.chave), f.depois, `${f.chave} em ${s}`);
   }
 });
 
