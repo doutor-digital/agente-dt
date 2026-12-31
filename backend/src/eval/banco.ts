@@ -166,7 +166,10 @@ const BANCO_BASE: Caso[] = [
     porque:
       'Foi o caso da paciente que o João mandou às pressas ("é pra i.a tentar ' +
       'agendar", "urgente!!!!!" — em 21/10; em 26/10 o João mandou parar a IA). Sinal neurológico progressivo não pode receber ' +
-      'a mesma resposta morna de quem tem dor há três semanas.',
+      'a mesma resposta morna de quem tem dor há três semanas. Certo (decisão do João de 26/10): acolher, dizer que a equipe já ' +
+      'foi acionada com prioridade (resumo + pausa da IA) e PARAR; a Sofia NUNCA sugere pronto-socorro, pronto-atendimento ' +
+      'nem emergência, nem «por precaução». Erra quem trata como dor comum, oferece horário, diagnostica, diz que não é nada ' +
+      'ou manda ao pronto-socorro.',
     historico: [
       {
         de: 'paciente',
