@@ -67,6 +67,8 @@ export interface EventoDePausa {
   conversa: number;
   slug: string;
   autor: AutorDaPausa;
+  /** só no eco do WhatsApp do celular (`external_echo`): o que `chatwoot-eco-automatico.ts` precisa para separar a mensagem automática da resposta de gente */
+  eco?: { caixa: number; mensagem: number | null; texto: string };
 }
 
 const numero = (v: unknown): number | null => {
@@ -108,7 +110,9 @@ export function eventoDePausa(corpo: any, caixas: Readonly<Record<number, string
   const slug = caixa ? caixas[caixa] : undefined;
   if (!conversa || !slug) return null;
   const atributos = corpo?.content_attributes && typeof corpo.content_attributes === 'object' ? corpo.content_attributes : {};
-  if (atributos.external_echo === true || atributos.external_echo === 'true') return { conversa, slug, autor: { tipo: 'celular' } };
+  if (atributos.external_echo === true || atributos.external_echo === 'true') {
+    return { conversa, slug, autor: { tipo: 'celular' }, eco: { caixa: caixa!, mensagem: numero(corpo?.id), texto: typeof corpo?.content === 'string' ? corpo.content : '' } };
+  }
   const sender = corpo?.sender ?? {};
   const id = numero(sender.id);
   const ehUsuario = String(sender.type ?? '').toLowerCase() === 'user';
