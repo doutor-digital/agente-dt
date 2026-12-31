@@ -22,7 +22,7 @@ const unidade = (slug: string, extra: Partial<Unit> = {}): Unit =>
     ...extra,
   }) as unknown as Unit;
 
-const MARCA = /JÁ CONTOU o que sente E PERGUNTOU o valor/;
+const MARCA = /ele PERGUNTOU o valor da consulta\. Se nesta mensagem ele também contou/;
 
 function comChave<T>(slugs: string | undefined, fn: () => T): T {
   const antes = process.env.PRECO_DEPOIS_DA_DOR_SLUGS;
@@ -45,6 +45,7 @@ const DOR_E_PRECO = [
   'Bom dia! Tenho bico de papagaio na coluna e dói muito. Quanto é a avaliação?',
   'boa tarde, dor na cervical com formigamento no braço, qual o preço da consulta?',
   'oi, travei a coluna semana passada e ainda dói, quanto custa pra passar aí?',
+  'Qual o valor da consulta? Estou com muita dor na lombar',
 ];
 
 test('1ª mensagem com dor e preço: o <primeiro_turno> manda seguir o <valor_e_horario> (nos dois compositores)', () => {

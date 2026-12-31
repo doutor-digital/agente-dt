@@ -2673,16 +2673,17 @@ function renderAberturaDoPapel(semEmoji: boolean): string {
 /**
  * O bloco <primeiro_turno> diz «PRIORIDADE MÁXIMA», manda só reconhecer a dor e o exemplo termina em «o que você está sentindo?»; o <valor_e_horario> não o cita entre o que ele vence. Quem abria contando a
  * dor E perguntando o valor na mesma mensagem ficava sem o valor (bateria de 28 e 31/12: Marabá, Balsas, Porto e Rio Verde). A linha só entra quando a fala tem as DUAS coisas e a unidade tem a regra do
- * valor: qualquer outra primeira mensagem segue com o prompt byte a byte igual.
+ * valor: qualquer outra primeira mensagem segue com o prompt byte a byte igual. O reconhecedor de sintoma aceita «consulta de coluna», por isso a linha é condicional e quem confirma o relato é o modelo.
  */
 function linhaDoValorNaAbertura(unit: Unit, fala: string | undefined, ferramentasDoCanal?: ReadonlySet<string>): string {
   if (!fala) return '';
   const jeito = jeitoDaConversa(unit, ferramentasDoCanal);
   if (!jeito.valorEHorario || jeito.conduzirDireto) return '';
-  if (!perguntaPrecoDaConsulta(fala) || !relatouSintoma(fala)) return '';
+  // quebra depois do «?»: em «qual o valor? estou com dor» a pergunta não pode engolir o relato
+  if (!perguntaPrecoDaConsulta(fala) || !relatouSintoma(fala.replace(/\?/g, '?\n'))) return '';
   return (
-    'ATENÇÃO, vale mais que a lista e os exemplos deste bloco: nesta mensagem ele JÁ CONTOU o que sente E PERGUNTOU o valor da consulta. ' +
-    'Siga o <valor_e_horario> nesta mesma resposta. NÃO pergunte de novo o que ele está sentindo.'
+    'ATENÇÃO, vale mais que a lista e os exemplos deste bloco: ele PERGUNTOU o valor da consulta. Se nesta mensagem ele também contou o que sente ou tem (dor, hérnia, travou), ' +
+    'siga o <valor_e_horario> nesta mesma resposta e NÃO pergunte de novo o que ele está sentindo. Só o nome do serviço («consulta de coluna») não é relato.'
   );
 }
 
