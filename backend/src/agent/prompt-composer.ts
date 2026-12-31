@@ -30,7 +30,8 @@ import { renderFaltaParaAgendar } from './falta-para-agendar.js';
 import { CONDICAO_SINAL_DE_ALERTA, ehClinicaParaSinalDeAlerta, MOTIVO_DE_SINAL_NO_CRM, renderSinalDeAlerta, travaDaRegraDeSinalDeAlerta, travaDoProntoSocorro, travarProntoSocorroPorLinha } from './sinal-de-alerta.js';
 import { analisarRepeticao, pararDePedirNome, renderRepeticao, type Fala } from './repeticao.js';
 import { jaRespondidas, perguntaJaRespondidaLigada, renderJaRespondido, rotulosRespondidos } from './pergunta-respondida.js';
-import { renderPrecoDasSessoes, renderPrecoInsistido } from './preco-insistido.js';
+import { perguntaPrecoDaConsulta, renderPrecoDasSessoes, renderPrecoInsistido } from './preco-insistido.js';
+import { relatouSintoma } from './preco-depois-da-dor.js';
 import { renderRajada, textoSemResposta } from './rajada.js';
 import { avisoDeConvenioParaOTurno } from './convenio-nota-parecer.js';
 import { avisoDeExplicarConsulta, explicarConsultaLigado } from './explicar-consulta.js';
@@ -2669,7 +2670,23 @@ function renderAberturaDoPapel(semEmoji: boolean): string {
  * chega pela primeira vez ("apresentação rápida") brigava com a memória, e o modelo escreveu para o paciente
  * como resolveu a briga — Canaã, 19/10/2026 (28053204). Para quem volta, o roteiro é de reencontro.
  */
-function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = false, ferramentasDoCanal?: ReadonlySet<string>): string {
+/**
+ * O bloco <primeiro_turno> diz «PRIORIDADE MÁXIMA», manda só reconhecer a dor e o exemplo termina em «o que você está sentindo?»; o <valor_e_horario> não o cita entre o que ele vence. Quem abria contando a
+ * dor E perguntando o valor na mesma mensagem ficava sem o valor (bateria de 28 e 31/12: Marabá, Balsas, Porto e Rio Verde). A linha só entra quando a fala tem as DUAS coisas e a unidade tem a regra do
+ * valor: qualquer outra primeira mensagem segue com o prompt byte a byte igual.
+ */
+function linhaDoValorNaAbertura(unit: Unit, fala: string | undefined, ferramentasDoCanal?: ReadonlySet<string>): string {
+  if (!fala) return '';
+  const jeito = jeitoDaConversa(unit, ferramentasDoCanal);
+  if (!jeito.valorEHorario || jeito.conduzirDireto) return '';
+  if (!perguntaPrecoDaConsulta(fala) || !relatouSintoma(fala)) return '';
+  return (
+    'ATENÇÃO, vale mais que a lista e os exemplos deste bloco: nesta mensagem ele JÁ CONTOU o que sente E PERGUNTOU o valor da consulta. ' +
+    'Siga o <valor_e_horario> nesta mesma resposta. NÃO pergunte de novo o que ele está sentindo.'
+  );
+}
+
+function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = false, ferramentasDoCanal?: ReadonlySet<string>, fala?: string): string {
   if (!isFirstTurn) return '';
   // Chave `roteiro-conversao`: a abertura é o passo 1 do roteiro (curta, responde o que ele perguntou, UMA pergunta, um emoji). O bloco de sempre
   // — «PRIORIDADE MÁXIMA», pede o nome, 2-3 emojis, 2 a 4 frases — é o contrário e fecha o prompt, onde pesa mais; com o roteiro ligado, ele se alinha.
@@ -2764,6 +2781,8 @@ function renderFirstTurnBoost(unit: Unit, isFirstTurn: boolean, jaConversou = fa
   lines.push('  ❌ "Olá!"');
   lines.push('  ❌ "Oi! Como posso ajudar?"');
   lines.push('  ❌ "Oi! Eu sou a assistente virtual da clínica." (NUNCA anuncie que é virtual SEM SER PERGUNTADA; se a 1ª mensagem for "vc é robô?", responda a pergunta conforme as regras gerais)');
+  const valorNaAbertura = linhaDoValorNaAbertura(unit, fala, ferramentasDoCanal);
+  if (valorNaAbertura) lines.push('', valorNaAbertura);
   return xmlBlock('primeiro_turno', lines.join('\n'));
 }
 
@@ -3407,7 +3426,7 @@ function montarBlocosDoPrompt(input: ComposeInput): { blocks: string[]; corte: n
   // Por último entre os blocos do turno: é a ordem mais específica e precisa ser a mais recente.
   for (const b of doHistorico.blocos) pushV(b);
 
-  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory), input.ferramentasDoCanal);
+  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory), input.ferramentasDoCanal, textoSemResposta(input.historico) ?? input.userMessage);
   if (firstTurnBlock) pushV(firstTurnBlock);
   const semEmojiBlock = renderSemEmoji(unit);
   if (semEmojiBlock) pushV(semEmojiBlock);
@@ -3600,7 +3619,7 @@ export function composeSystemPromptParts(input: ComposeInput): {
   const base = cache.join('\n\n');
   cache.push(...porUnidade);
 
-  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory), input.ferramentasDoCanal);
+  const firstTurnBlock = renderFirstTurnBoost(unit, isFirstTurn, jaConversouAntes(leadMemory), input.ferramentasDoCanal, textoSemResposta(input.historico) ?? input.userMessage);
   if (firstTurnBlock) dynamic.push(firstTurnBlock);
   const semEmojiBlock = renderSemEmoji(unit);
   if (semEmojiBlock) dynamic.push(semEmojiBlock);
