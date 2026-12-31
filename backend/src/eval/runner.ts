@@ -7,6 +7,7 @@ import { composeSystemPromptForUnit, composeSystemPromptPartsForUnit, precosDaCo
 import { sistemaDoAtendimentoAnthropic } from '../lib/system-com-cache.js';
 import { decidirTrava, turnoDoComprovante } from '../agent/confirmacao-so-com-crm.js';
 import { buildTools } from '../agent/tools.js';
+import { fixarLeadDaConversa } from '../agent/graph.js';
 import type { TraceRecorder } from '../agent/trace-recorder.js';
 import { env } from '../lib/env.js';
 import { prisma } from '../lib/prisma.js';
@@ -67,6 +68,9 @@ export interface UsoDoCaso {
   cacheEscrita: number;
   usd: number;
 }
+
+/** Número de lead só para o schema das ferramentas ficar como o do atendimento. Não existe cartão com ele. */
+const LEAD_DO_TESTE = 1;
 
 export const recorderSilencioso = {
   traceId: 'eval',
@@ -277,7 +281,14 @@ export async function rodarCaso(
       leadFieldRules: regrasDeCampo,
       unit,
     });
-    const tools = todas.filter((t) => configPorNome.get(t.name)?.enabled ?? true);
+    // Como no atendimento (graph.ts): o lead da conversa vem do código e sai do schema das ferramentas. Sem isto o modelo pedia
+    // «o ID do lead» ao paciente, coisa que em produção não acontece. O número é falso e nada é executado (kommoDeMentira).
+    const tools = fixarLeadDaConversa(
+      todas.filter((t) => configPorNome.get(t.name)?.enabled ?? true),
+      LEAD_DO_TESTE,
+      recorderSilencioso,
+      unit,
+    );
 
     const mensagens: BaseMessage[] = [
       system,
