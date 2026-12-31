@@ -25,6 +25,7 @@ export const JANELA_MS = 14 * 24 * 3600_000;
 const MAX_TEXTOS_POR_CAIXA = 300;
 const MAX_CONVERSAS_POR_TEXTO = 12;
 const MAX_NOTAS = 5000;
+const MAX_AUTOMATICOS = 5000;
 
 export const NOTA_ECO_AUTOMATICO = 'Mensagem automática do celular (boas-vindas/ausência) — a Sofia segue atendendo.';
 
@@ -39,6 +40,7 @@ const comNota = new Set<number>();
 export const _esquecerEcos = (): void => {
   porCaixa.clear();
   comNota.clear();
+  automaticos.clear();
 };
 
 /** Em quantas OUTRAS conversas da caixa este texto já saiu como eco na janela? (texto já normalizado) */
@@ -64,6 +66,26 @@ export function registrarEco(caixa: number, conversa: number, texto: string, ago
   m.set(conversa, agora);
   while (m.size > MAX_CONVERSAS_POR_TEXTO) m.delete(m.keys().next().value as number);
 }
+
+/** Os ecos tidos como automáticos (`conversa:mensagem`), do mais antigo para o mais novo: a Sofia lê a conversa 60 s depois do paciente e NÃO conta esses como «a equipe já respondeu». */
+const automaticos = new Set<string>();
+const chaveDoEco = (conversa: unknown, mensagem: unknown): string | null => {
+  const c = Number(conversa);
+  const m = Number(mensagem);
+  return Number.isInteger(c) && c > 0 && Number.isInteger(m) && m > 0 ? `${c}:${m}` : null;
+};
+export function marcarEcoAutomatico(conversa: number, mensagem: number): void {
+  const k = chaveDoEco(conversa, mensagem);
+  if (!k) return;
+  automaticos.delete(k);
+  automaticos.add(k);
+  while (automaticos.size > MAX_AUTOMATICOS) automaticos.delete(automaticos.values().next().value as string);
+}
+/** A mensagem (crua, da lista `conversations/:id/messages`) é um eco que o aplicativo do celular mandou sozinho? Sem `conversation_id` ou `id` na mensagem: não (como antes). */
+export const ehEcoAutomatico = (m: any): boolean => {
+  const k = chaveDoEco(m?.conversation_id, m?.id);
+  return k !== null && automaticos.has(k);
+};
 
 /** A nota «mensagem automática» ainda não foi escrita nesta conversa? Marca como escrita. */
 export function devoEscreverANota(conversa: number): boolean {

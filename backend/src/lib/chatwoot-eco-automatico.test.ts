@@ -187,3 +187,20 @@ test('handler: chave de emergência CHATWOOT_ECO_AUTOMATICO=0 volta ao comportam
   const e = await dispararAviso(ECO(7), 3);
   assert.ok(e.includes(`etiquetas ${P.ETIQUETA_PAUSA}`), e.join(' | '));
 });
+
+test('a Sofia lê a conversa 60 s depois: o eco marcado como automático NÃO conta como «a equipe já respondeu» (senão ela calava por «equipe-respondeu» mesmo sem a etiqueta)', async () => {
+  const pagina = [
+    { id: 800, conversation_id: 7, message_type: 0, private: false, created_at: T0, content: 'Oi, quero marcar' },
+    { id: 900, conversation_id: 7, message_type: 1, private: false, created_at: T0 + 3, content: BOAS_VINDAS, content_attributes: { external_echo: true } },
+  ];
+  assert.equal(IA.falasDaConversa(pagina), null, 'antes de marcar: a última fala é da clínica → a Sofia calaria');
+  for (const c of [5, 6]) await dispararAviso(ECO(c), 3);
+  await dispararAviso(ECO(7), 3); // o 3º, rápido: automático
+  assert.deepEqual(IA.falasDaConversa(pagina)?.map((f) => f.role), ['user'], 'depois: só a fala do paciente');
+  // a resposta de uma PESSOA (outra mensagem, não marcada) continua contando
+  const comEquipe = [...pagina, { id: 901, conversation_id: 7, message_type: 1, private: false, created_at: T0 + 20, content: 'Oi, aqui é a Ana, posso ajudar?' }];
+  assert.equal(IA.falasDaConversa(comEquipe), null);
+  // mensagem sem conversation_id na lista: não é tida como automática (como antes)
+  assert.equal(IA.falasDaConversa(pagina.map(({ conversation_id: _c, ...m }) => m)), null);
+  assert.equal(E.ehEcoAutomatico({ id: 900, conversation_id: 8 }), false, 'outra conversa com o mesmo id de mensagem');
+});
