@@ -20,11 +20,13 @@ import {
   frenteLigadaNoCrm,
   iaBarataNaFrenteEstado,
   limparRaciocinioParaAUnidade,
+  limpezaDoHistorico,
   mensagensDaFrente,
   modeloNaoPensa,
   semRaciocinioDaFrente,
   type FrenteDoTurno,
   type PassoDaFrente,
+  UNIDADES_QUE_ENTRAM_NA_FRENTE,
 } from './ia-barata-na-frente.js';
 import { AUTOMACOES } from '../lib/automacoes.js';
 
@@ -93,8 +95,7 @@ test('chave: está no catálogo da tela (Araguaína no Kommo, Parauapebas no CRM
     'doutor-hernia-rioverde',
     'doutor-hernia-balsas',
     'doutor-hernia-canaa',
-    'doutor-hernia-porto',
-  ]);
+    'doutor-hernia-porto', ...UNIDADES_QUE_ENTRAM_NA_FRENTE]);
   assert.equal(a.temSeco, false);
   assert.equal(a.quandoVazio, 'desligado');
   assert.equal(a.chave, 'IA_BARATA_NA_FRENTE_SLUGS');
@@ -291,7 +292,8 @@ test('unidade do piloto com o Sonnet 5.5: o 5.5 gera blocos próprios (between_t
     process.env.IA_BARATA_NA_FRENTE_SLUGS = ARAGUAINA;
     assert.equal(frenteLigadaNaUnidade(ARAGUAINA, true, 'claude-sonnet-5'), true, 'o Sonnet 5 de hoje segue com a frente');
     assert.equal(frenteLigadaNaUnidade(ARAGUAINA, true, 'claude-sonnet-5-5'), false);
-    assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, true, 'claude-sonnet-5-5'), false, 'os blocos do 5.5 não são tirados do que vai a ele (tirar = editar o histórico)');
+    const so55 = [new HumanMessage('oi'), new AIMessage({ content: [{ type: 'thinking', thinking: 't', signature: 's' }] as never, response_metadata: { model: 'claude-sonnet-5-5' } }), new HumanMessage('e aí')];
+    assert.equal(limpezaDoHistorico(ARAGUAINA, 'claude-sonnet-5-5')(so55), so55, 'sem frente na conversa, os blocos do 5.5 não são tirados (tirar = editar o histórico)');
     assert.equal(frenteHaikuLigadaNaUnidade(ARAGUAINA, true, 'claude-sonnet-5-5'), false, 'o aquecedor também não aquece a frente');
     process.env.IA_BARATA_NA_FRENTE_SLUGS = 'doutor-hernia-parauapebas';
     assert.equal(frenteLigadaNoCrm('doutor-hernia-parauapebas', true, 'claude-sonnet-5'), true);
@@ -418,7 +420,8 @@ test('raciocínio: tirado do que vai ao modelo da unidade em Araguaína com a ch
   assert.equal(modeloNaoPensa('claude-sonnet-5-5'), false);
   assert.equal(modeloNaoPensa('claude-opus-5-5'), false);
   assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, true, 'claude-sonnet-5'), true);
-  assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, true, 'claude-sonnet-5-5'), false);
+  assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, true, 'claude-sonnet-5-5'), true, 'a conversa pode ter passado pela frente antes da troca');
+  assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, true, 'claude-opus-5-5'), false);
   assert.equal(limparRaciocinioParaAUnidade(ARAGUAINA, false, 'gpt-4o'), false);
-  assert.equal(limparRaciocinioParaAUnidade('doutor-hernia-salto', true, 'claude-sonnet-5'), false);
+  assert.equal(limparRaciocinioParaAUnidade('hm-tecnologia', true, 'claude-sonnet-5'), false);
 });

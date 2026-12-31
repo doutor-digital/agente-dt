@@ -211,4 +211,44 @@ if (!LIGADO) {
     assert.equal(doAquecedor[0]!.max_tokens, 1, 'o modelo da unidade segue com o teto de sempre');
     assert.ok(!(doAquecedor[0]!.tools ?? []).some((t) => t.name === 'chamar_especialista'));
   });
+
+  /** Troca de janeiro: no fim do turno o CÓDIGO grava a qualificação (vira evento na Meta) quando nenhum modelo gravou. Fica por último: liga o Kommo (falso) na unidade. */
+  test('qualificação pelo código no grafo real: a frente responde sem gravar, com a chave de janeiro grava Morno; desligada, nada', async () => {
+    const { unit, buildAgentGraph, rodarSimulacaoDaClinica } = await preparar();
+    const { prisma } = await import('../lib/prisma.js');
+    const comKommo = await prisma.unit.update({ where: { id: unit.id }, data: { kommoSubdomain: 'conta-que-nao-existe-e2e', kommoAccessToken: 'token-falso-de-teste' } });
+    await prisma.leadFieldRule.deleteMany({ where: { unitId: unit.id } });
+    await prisma.leadFieldRule.create({
+      data: {
+        unitId: unit.id,
+        kommoFieldId: 7,
+        kommoFieldName: '★ Qualificação (Quente/Morno/Frio)',
+        kommoFieldType: 'select',
+        kommoFieldEnums: [{ id: 1, value: 'Quente' }, { id: 2, value: 'Morno' }, { id: 3, value: 'Frio' }],
+        toolName: 'registra_qualificacao',
+        instruction: 'Classifique o interesse.',
+      },
+    });
+    process.env.IA_BARATA_NA_FRENTE_SLUGS = ARAGUAINA;
+    roteiroDaFrente = () => [{ type: 'text', text: 'RESPOSTA DA FRENTE: entendi.' }];
+    const conversa = [
+      { role: 'user' as const, content: 'Boa tarde, quanto custa a consulta?' },
+      { role: 'assistant' as const, content: 'Me conta o que você sente?' },
+      { role: 'user' as const, content: 'É uma dor no pescoço que desce pro braço, faz 6 meses' },
+    ];
+    const rodar = async (chave: string) => {
+      process.env.IA_BARATA_FRENTE_SONNET55_SLUGS = chave;
+      const r = await rodarSimulacaoDaClinica(comKommo, conversa, {}, { construirGrafo: buildAgentGraph, agora: () => Date.now() });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      return r.ok ? r.simulacao.reescritas.map((x) => x.titulo).filter((t) => t.includes('Qualificação pelo código')) : [];
+    };
+    try {
+      assert.deepEqual(await rodar(''), []);
+      const gravou = await rodar(ARAGUAINA);
+      assert.equal(gravou.length, 1, JSON.stringify(gravou));
+      assert.match(gravou[0]!, /: Morno /);
+    } finally {
+      process.env.IA_BARATA_FRENTE_SONNET55_SLUGS = '';
+    }
+  });
 }

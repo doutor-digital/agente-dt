@@ -37,6 +37,7 @@ import {
   type ChamarModeloDoCrm,
   type FrenteDoCrm,
   type PassoDaFrente,
+  UNIDADES_QUE_ENTRAM_NA_FRENTE,
 } from './ia-barata-na-frente.js';
 import { rodarLacoDoModelo } from './laco-do-modelo.js';
 import { LLM_TIMEOUT_MS, PRAZO_TOTAL_DO_MODELO_MS, createChatModel, invokeChatModel } from '../services/openai.service.js';
@@ -124,8 +125,7 @@ test('catálogo da tela: a chave existe para as duas unidades (a trava de verdad
     'doutor-hernia-rioverde',
     'doutor-hernia-balsas',
     'doutor-hernia-canaa',
-    'doutor-hernia-porto',
-  ]);
+    'doutor-hernia-porto', ...UNIDADES_QUE_ENTRAM_NA_FRENTE]);
   assert.equal(a.temSeco, false);
   assert.equal(a.quandoVazio, 'desligado');
 });

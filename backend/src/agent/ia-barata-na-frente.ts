@@ -21,6 +21,9 @@
  * vai ao modelo da unidade passa antes por `semRaciocinioParaPlanoB`. A frente só liga se o modelo da unidade NÃO pensa (`modeloNaoPensa`): um
  * modelo que pensa tem os próprios blocos, que não podem sair.
  *
+ * TROCA DE JANEIRO (chave `ia-barata-frente-sonnet-55`, nasce desligada): com ela a frente convive com o Sonnet 5.5, cada modelo recebe só o raciocínio
+ * que ele mesmo gerou no turno atual (`limpezaDoHistorico`/`limpezaDaFrente`) e as unidades de `UNIDADES_QUE_ENTRAM_NA_FRENTE*` passam a poder ter frente.
+ *
  * NO CRM (Atende/Chatwoot, 12/12/2026, João: «jogar a IA barata também em Parauapebas no CRM novo»): a MESMA frente, a MESMA chave, no laço do
  * `rodarTesteDaSofia` (controllers/playground.controller.ts). Lista própria de unidades (`UNIDADES_DO_PILOTO_IA_BARATA_NO_CRM`): a chave de
  * Parauapebas liga SÓ o CRM e a de Araguaína segue SÓ no Kommo (o piloto de Araguaína mede até 18/12 e nada do caminho dele mudou). No CRM as
@@ -42,7 +45,7 @@ import { estadoDaAutomacao, type Estado } from '../lib/automacoes-estado.js';
 import { logger } from '../lib/logger.js';
 import { LLM_TIMEOUT_MS, configurarRaciocinioAnthropic, type invokeChatModel } from '../services/openai.service.js';
 import { withTimeout } from './llm-policy.js';
-import { semRaciocinioParaPlanoB } from './raciocinio-plano-b.js';
+import { raciocinioSoDoModeloNoTurno, semRaciocinioParaPlanoB, temRaciocinioDe } from './raciocinio-plano-b.js';
 import { juntarBlocosDoSistema } from '../lib/system-com-cache.js';
 
 export const ID_IA_BARATA_NA_FRENTE = 'ia-barata-na-frente';
@@ -64,6 +67,26 @@ export const UNIDADES_DO_PILOTO_IA_BARATA: readonly string[] = [
 /** As unidades em que a frente atende no CRM (Chatwoot). Lista FECHADA e separada da do Kommo: a mesma chave `ia-barata-na-frente` liga cada caminho só na sua lista. */
 export const UNIDADES_DO_PILOTO_IA_BARATA_NO_CRM: readonly string[] = ['doutor-hernia-parauapebas'];
 export const MODELO_DA_FRENTE = 'claude-haiku-5-5';
+
+/**
+ * Troca de modelos de janeiro (João, 25/12/2026; só a partir de 01/01): chave POR UNIDADE `ia-barata-frente-sonnet-55`, nasce DESLIGADA. Ligada ela
+ * faz três coisas e nada mais: (0) pede à frente Haiku, no Kommo, a qualificação (`NOTA_DE_QUALIFICACAO`); (1) a frente passa a valer também com o modelo da unidade no Sonnet 5.5, que pensa; (2) as unidades de
+ * `UNIDADES_QUE_ENTRAM_NA_FRENTE` passam a poder ter a frente. Quem liga a frente continua sendo `ia-barata-na-frente`.
+ */
+export const ID_FRENTE_COM_SONNET_55 = 'ia-barata-frente-sonnet-55';
+/** As clínicas Doutor Hérnia com a Sofia que ainda não têm frente. Lista FECHADA: fora dela (e das duas listas do piloto) a chave nunca vale. */
+export const UNIDADES_QUE_ENTRAM_NA_FRENTE: readonly string[] = [
+  'doutor-hernia-bebedouro',
+  'doutor-hernia-boa-vista',
+  'doutor-hernia-boituva',
+  'doutor-hernia-olimpia',
+  'doutor-hernia-recife',
+  'doutor-hernia-salto',
+  'doutor-hernia-serra',
+  'doutor-hernia-tatui',
+];
+/** As que só passam a ter frente NO CRM com a chave de janeiro (Imperatriz virou para o CRM em 24/12 e a frente dela só valia no Kommo). Canal é explícito: a chave não liga a frente num canal que ninguém pediu. */
+export const UNIDADES_QUE_ENTRAM_NA_FRENTE_NO_CRM: readonly string[] = ['doutor-hernia-imperatriz'];
 /** O raciocínio do replay (EFFORT=medium). Sem raciocínio o Haiku caiu de 58% para 54% de acerto e de 53% para 29% de registro no CRM. */
 export const ESFORCO_DA_FRENTE = 'medium' as const;
 /** O raciocínio conta dentro do `max_tokens`: com o teto da unidade (400 em Araguaína) a resposta sairia cortada. */
@@ -119,9 +142,45 @@ export function modeloNaoPensa(modelo: string): boolean {
   return r.thinking.type === 'disabled' && !r.invocationKwargs;
 }
 
-/** Tirar o raciocínio (da frente) do que vai ao modelo da unidade: unidade do piloto, Anthropic e modelo que não pensa — chave ligada OU desligada. */
+/** Unidade que tem, ou pode vir a ter, frente em algum canal: nela o histórico pode carregar raciocínio de outro modelo (a chave pode ter sido desligada depois). */
+function unidadeComHistoricoDeFrente(slug: string): boolean {
+  return [UNIDADES_DO_PILOTO_IA_BARATA, UNIDADES_DO_PILOTO_IA_BARATA_NO_CRM, UNIDADES_QUE_ENTRAM_NA_FRENTE].some((l) => l.includes(slug));
+}
+
+const ehSonnet55 = (modelo: string): boolean => /^claude-sonnet-5-5(-\d{8})?$/.test(modelo);
+
+/** A chave da troca de janeiro nesta unidade. */
+export function frenteComSonnet55Ligada(slug: string, raw: string | undefined = process.env.IA_BARATA_FRENTE_SONNET55_SLUGS): boolean {
+  return unidadeComHistoricoDeFrente(slug) && estadoDaAutomacao(slug, ID_FRENTE_COM_SONNET_55, raw) === 'ligado';
+}
+
+/** A frente convive com este modelo da unidade: o que não pensa (como sempre) e, só com a chave de janeiro, o Sonnet 5.5. Opus 5.5 e outros: não. */
+export function frenteConviveComOModelo(slug: string, modelo: string): boolean {
+  return modeloNaoPensa(modelo) || (ehSonnet55(modelo) && frenteComSonnet55Ligada(slug));
+}
+
+/**
+ * O que vai ao modelo da unidade passa por `limpezaDoHistorico`: unidade que tem (ou pode ter) frente, Anthropic, e modelo sem pensar ou Sonnet 5.5.
+ * Vale com as chaves ligadas OU desligadas (o histórico fica depois de desligar); sem raciocínio de outro modelo no histórico a limpeza não toca em nada.
+ */
 export function limparRaciocinioParaAUnidade(slug: string, useAnthropic: boolean, modeloDaUnidade: string): boolean {
-  return useAnthropic && UNIDADES_DO_PILOTO_IA_BARATA.includes(slug) && modeloNaoPensa(modeloDaUnidade);
+  return useAnthropic && unidadeComHistoricoDeFrente(slug) && (modeloNaoPensa(modeloDaUnidade) || ehSonnet55(modeloDaUnidade));
+}
+
+/**
+ * COMO limpar o que vai ao modelo da unidade. Sem pensar: sai todo raciocínio (como sempre). Sonnet 5.5: com a chave de janeiro ligada, ou numa conversa
+ * que já passou pela frente, fica só o que ele mesmo gerou no turno atual; senão o histórico vai intacto (o Salto de hoje não muda).
+ */
+export function limpezaDoHistorico(slug: string, modeloDaUnidade: string): (messages: BaseMessage[]) => BaseMessage[] {
+  if (modeloNaoPensa(modeloDaUnidade)) return semRaciocinioParaPlanoB;
+  return (messages) =>
+    frenteComSonnet55Ligada(slug) || temRaciocinioDe(messages, MODELO_DA_FRENTE) ? raciocinioSoDoModeloNoTurno(messages, modeloDaUnidade) : messages;
+}
+
+/** COMO limpar o que vai à frente Haiku: nada (como hoje), salvo na troca de janeiro ou numa conversa que já passou pelo Sonnet 5.5 (inclusive depois de voltar ao 5). */
+export function limpezaDaFrente(slug: string): (messages: BaseMessage[]) => BaseMessage[] {
+  return (messages) =>
+    frenteComSonnet55Ligada(slug) || temRaciocinioDe(messages, 'claude-sonnet-5-5') ? raciocinioSoDoModeloNoTurno(messages, MODELO_DA_FRENTE) : messages;
 }
 
 /**
@@ -129,7 +188,7 @@ export function limparRaciocinioParaAUnidade(slug: string, useAnthropic: boolean
  * silêncio e o modelo da unidade passa a responder TUDO — o que a frente (Haiku) respondia a custo baixo volta a ser pago ao preço dele. Quem monta o turno avisa.
  */
 export function frenteBloqueadaPeloModelo(slug: string, useAnthropic: boolean, modeloDaUnidade: string, canal: 'kommo' | 'crm'): boolean {
-  if (!useAnthropic || modeloNaoPensa(modeloDaUnidade)) return false;
+  if (!useAnthropic || frenteConviveComOModelo(slug, modeloDaUnidade)) return false;
   return (canal === 'kommo' ? iaBarataNaFrenteEstado(slug) : iaBarataNoCrmEstado(slug)) === 'ligado';
 }
 
@@ -143,13 +202,13 @@ export function avisarSeAFrenteFoiBloqueada(slug: string, useAnthropic: boolean,
   frenteBloqueadaAvisada.add(k);
   logger.warn(
     { unit: slug, canal, modelo: modeloDaUnidade, piloto: ID_IA_BARATA_NA_FRENTE },
-    `IA da frente: a chave está ligada, mas o modelo da unidade (${modeloDaUnidade}) pensa — a frente fica DESLIGADA e o modelo da unidade responde tudo (custo maior); só o Sonnet 5 de hoje mantém a frente`,
+    `IA da frente: a chave está ligada, mas o modelo da unidade (${modeloDaUnidade}) pensa — a frente fica DESLIGADA e o modelo da unidade responde tudo (custo maior); com o Sonnet 5.5 ligar também a chave ${ID_FRENTE_COM_SONNET_55}`,
   );
 }
 
 /** A frente atende nesta unidade agora: a chave ligada E as condições de `limparRaciocinioParaAUnidade` (o atendimento e o aquecedor perguntam aqui). */
 export function frenteLigadaNaUnidade(slug: string, useAnthropic: boolean, modeloDaUnidade: string): boolean {
-  return limparRaciocinioParaAUnidade(slug, useAnthropic, modeloDaUnidade) && iaBarataNaFrenteEstado(slug) === 'ligado';
+  return useAnthropic && frenteConviveComOModelo(slug, modeloDaUnidade) && iaBarataNaFrenteEstado(slug) === 'ligado';
 }
 
 /**
@@ -163,23 +222,25 @@ export const MAX_TOKENS_DO_AQUECIMENTO = 0;
 export const MAX_CARACTERES_DA_FRENTE = 1500;
 
 export function iaBarataNaFrenteEstado(slug: string, raw: string | undefined = process.env.IA_BARATA_NA_FRENTE_SLUGS): Estado {
-  if (!UNIDADES_DO_PILOTO_IA_BARATA.includes(slug)) return 'desligado';
+  const entra = UNIDADES_QUE_ENTRAM_NA_FRENTE.includes(slug) && frenteComSonnet55Ligada(slug);
+  if (!UNIDADES_DO_PILOTO_IA_BARATA.includes(slug) && !entra) return 'desligado';
   // sem modo seco: qualquer coisa que não seja «ligado» é desligado
   return estadoDaAutomacao(slug, ID_IA_BARATA_NA_FRENTE, raw) === 'ligado' ? 'ligado' : 'desligado';
 }
 
 /** A chave no CRM: mesma `ia-barata-na-frente`, mas só vale nas unidades de `UNIDADES_DO_PILOTO_IA_BARATA_NO_CRM` (fora delas é SEMPRE desligada, mesmo com `*` ou linha gravada). */
 export function iaBarataNoCrmEstado(slug: string, raw: string | undefined = process.env.IA_BARATA_NA_FRENTE_SLUGS): Estado {
-  if (!UNIDADES_DO_PILOTO_IA_BARATA_NO_CRM.includes(slug)) return 'desligado';
+  const entra = UNIDADES_QUE_ENTRAM_NA_FRENTE_NO_CRM.includes(slug) && frenteComSonnet55Ligada(slug);
+  if (!UNIDADES_DO_PILOTO_IA_BARATA_NO_CRM.includes(slug) && !entra) return 'desligado';
   return estadoDaAutomacao(slug, ID_IA_BARATA_NA_FRENTE, raw) === 'ligado' ? 'ligado' : 'desligado';
 }
 
 /**
- * A frente atende o CRM desta unidade agora: chave ligada, unidade do piloto do CRM, Anthropic e modelo da unidade que não pensa (o raciocínio do Haiku
- * sai antes de ir ao modelo da unidade, e um modelo que pensa tem blocos próprios que não poderiam sair).
+ * A frente atende o CRM desta unidade agora: chave ligada, unidade do piloto do CRM (ou com a chave de janeiro), Anthropic e modelo que convive com a
+ * frente (o raciocínio do Haiku sai antes de ir ao modelo da unidade).
  */
 export function frenteLigadaNoCrm(slug: string, useAnthropic: boolean, modeloDaUnidade: string): boolean {
-  return useAnthropic && modeloNaoPensa(modeloDaUnidade) && iaBarataNoCrmEstado(slug) === 'ligado';
+  return useAnthropic && frenteConviveComOModelo(slug, modeloDaUnidade) && iaBarataNoCrmEstado(slug) === 'ligado';
 }
 
 /** O texto acrescentado no FIM do prompt só da frente (o prefixo em cache fica igual). É o mesmo do replay da rodada 2. */
@@ -191,6 +252,19 @@ Você é a primeira linha do atendimento. Em vez de responder, chame a ferrament
 - o paciente pergunta preço, desconto, forma de pagamento, convênio ou outra regra e você não tem CERTEZA absoluta pela regra escrita acima (inclui preço de consulta para hoje/encaixe);
 - você está em dúvida sobre o que responder.
 Nos outros casos (saudação, acolher e explorar a dor, perguntas simples já respondidas nas regras), responda você mesma e registre os dados como as regras mandam.`;
+
+/**
+ * Só com a chave de janeiro (Kommo). Medido em produção (15–28/12/2026): nos turnos que o Haiku respondeu sozinho a qualificação foi gravada em 0,9%
+ * deles (8 de 887), e ela é o sinal que vai à Meta. A frente JÁ PODE gravar (`registrar_campo` está em `PODE_SOZINHA`); faltava o pedido explícito.
+ * É instrução, não garantia: quem garante campo preenchido é o `preenche-campos`.
+ */
+export const NOTA_DE_QUALIFICACAO = `## Qualificação (obrigatória, o paciente não vê)
+Se \`registra_qualificacao\` está entre os campos de \`registrar_campo\`: a partir da segunda mensagem do paciente, quando ele disser o que sente, perguntar preço ou horário, ou reagir a uma proposta, chame \`registrar_campo\` com esse campo NESTE turno, pelo critério escrito na regra do campo, sem escrever nada ao paciente junto da chamada: responda só depois do resultado dela. Registre uma vez; só registre de novo se o interesse dele mudar claramente (passou a querer marcar, ou desistiu).`;
+
+/** O que vai no fim do prompt da frente nesta unidade. Com a chave de janeiro desligada é `NOTA_DA_FRENTE`, byte a byte. */
+export function notaDaFrente(slug: string): string {
+  return frenteComSonnet55Ligada(slug) ? `${NOTA_DA_FRENTE}\n\n${NOTA_DE_QUALIFICACAO}` : NOTA_DA_FRENTE;
+}
 
 /** Só a frente recebe esta ferramenta; ela nunca é executada (a chamada sobe o turno antes do ToolNode). */
 export function ferramentaPassarTurno(): DynamicStructuredTool {
@@ -476,9 +550,9 @@ export function comMensagensParaOpenAI<M extends Invocavel>(modelo: M): Invocave
   return { invoke: async (messages, options) => respostaLimpaDaFrente(await modelo.invoke(mensagensParaOpenAI(messages), options)) };
 }
 
-/** O modelo principal numa unidade do piloto: os blocos de raciocínio (da frente) saem de toda chamada a ele. Não altera as mensagens recebidas. */
-export function semRaciocinioDaFrente<M extends Invocavel>(modelo: M): Invocavel {
-  return { invoke: (messages, options) => modelo.invoke(semRaciocinioParaPlanoB(messages), options) };
+/** Um modelo numa unidade com frente: o raciocínio que não é dele sai de toda chamada (`limpezaDoHistorico`). Não altera as mensagens recebidas. */
+export function semRaciocinioDaFrente<M extends Invocavel>(modelo: M, limpar: (m: BaseMessage[]) => BaseMessage[] = semRaciocinioParaPlanoB): Invocavel {
+  return { invoke: (messages, options) => modelo.invoke(limpar(messages), options) };
 }
 
 /** O que o passo do rastro leva (o grafo grava com `recorder.step`). */
@@ -495,13 +569,13 @@ export interface FrenteDoTurno {
 }
 
 /** A nota da frente no FIM do prompt do sistema (o prefixo em cache fica igual). */
-export function mensagensDaFrente(mensagens: BaseMessage[]): BaseMessage[] {
+export function mensagensDaFrente(mensagens: BaseMessage[], nota: string = NOTA_DA_FRENTE): BaseMessage[] {
   const [sistema, ...resto] = mensagens;
-  if (!sistema || sistema.getType() !== 'system') return [new SystemMessage(NOTA_DA_FRENTE), ...mensagens];
+  if (!sistema || sistema.getType() !== 'system') return [new SystemMessage(nota), ...mensagens];
   const c = sistema.content;
   const comNota = Array.isArray(c)
-    ? new SystemMessage({ content: [...c, { type: 'text', text: NOTA_DA_FRENTE }] } as never)
-    : new SystemMessage(`${String(c)}\n\n${NOTA_DA_FRENTE}`);
+    ? new SystemMessage({ content: [...c, { type: 'text', text: nota }] } as never)
+    : new SystemMessage(`${String(c)}\n\n${nota}`);
   return [comNota, ...resto];
 }
 
@@ -525,6 +599,8 @@ export async function atenderPelaFrente(args: {
   argumentosPermitidos?: ArgumentosPermitidos;
   /** O modelo que atende na frente (rastro). Ausente = `MODELO_DA_FRENTE` (o Haiku). */
   modeloDaFrente?: string;
+  /** O texto no fim do prompt da frente (`notaDaFrente`). Ausente = `NOTA_DA_FRENTE`. */
+  nota?: string;
 }): Promise<unknown> {
   const { frente, modeloDaUnidade } = args;
   const modeloDaFrente = args.modeloDaFrente ?? MODELO_DA_FRENTE;
@@ -535,7 +611,7 @@ export async function atenderPelaFrente(args: {
   let r: AIMessage;
   let decisao: DecisaoDaFrente;
   try {
-    r = await args.invocarFrente(mensagensDaFrente(args.mensagens));
+    r = await args.invocarFrente(mensagensDaFrente(args.mensagens, args.nota));
     decisao = decidirDaFrente(r, args.pode, args.argumentosPermitidos);
   } catch (err) {
     frente.subiu = true;
@@ -606,6 +682,8 @@ export function semTextoLivre(passo: PassoDaFrente): PassoDaFrente {
  */
 export function criarInvocadorDoCrm(a: {
   frente: FrenteDoCrm | null;
+  /** a unidade: é dela a regra de limpeza do raciocínio (só importa com a frente montada) */
+  slug?: string;
   modeloDaUnidade: ModeloDoLaco;
   nomeDoModeloDaUnidade: string;
   tools: Array<{ name: string }>;
@@ -615,7 +693,9 @@ export function criarInvocadorDoCrm(a: {
   prazoDoModeloMs: number;
 }): (historico: BaseMessage[]) => Promise<AIMessage> {
   // com a frente ligada, o histórico do turno pode ter blocos de raciocínio do Haiku: eles não vão ao modelo da unidade (assinatura de outro modelo → erro 400)
-  const modeloDaUnidade = a.frente ? (semRaciocinioDaFrente(a.modeloDaUnidade as unknown as Invocavel) as unknown as ModeloDoLaco) : a.modeloDaUnidade;
+  const modeloDaUnidade = a.frente
+    ? (semRaciocinioDaFrente(a.modeloDaUnidade as unknown as Invocavel, limpezaDoHistorico(a.slug ?? '', a.nomeDoModeloDaUnidade)) as unknown as ModeloDoLaco)
+    : a.modeloDaUnidade;
   return async (historico) => {
     const principal = (gastoMs: number) =>
       a.chamar({

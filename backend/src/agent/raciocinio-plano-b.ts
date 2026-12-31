@@ -38,6 +38,30 @@ export function semRaciocinioParaPlanoB(messages: BaseMessage[]): BaseMessage[] 
   });
 }
 
+/** `claude-sonnet-5` não é `claude-sonnet-5-5`: só vale o nome exato ou o mesmo com a data da versão. */
+function foiGeradaPor(m: BaseMessage, modelo: string): boolean {
+  const meta = (m.response_metadata ?? {}) as { model?: unknown; model_name?: unknown };
+  const nome = String(meta.model ?? meta.model_name ?? '');
+  return nome === modelo || (nome.startsWith(`${modelo}-`) && /^\d{8}$/.test(nome.slice(modelo.length + 1)));
+}
+
+/**
+ * Dois modelos que PENSAM na mesma conversa (frente Haiku + Sonnet 5.5): cada um recebe só o raciocínio que ele mesmo gerou NESTE turno (depois da
+ * última fala do paciente). O do outro modelo sai porque foi assinado sobre outro prompt e outras ferramentas (a frente leva a nota e
+ * `chamar_especialista`), e a Anthropic pode recusar com 400. O dos turnos anteriores sai também: a parte do dia do prompt muda entre um turno e
+ * outro, o que invalida a assinatura; tirar sempre TUDO antes do turno atual é a forma que a API aceita (nunca sobra bloco antigo no meio).
+ *
+ * Função pura: não altera as mensagens recebidas; mensagem sem bloco de raciocínio volta na MESMA referência.
+ */
+export function temRaciocinioDe(messages: BaseMessage[], modelo: string): boolean {
+  return messages.some((m) => foiGeradaPor(m, modelo) && semRaciocinioParaPlanoB([m])[0] !== m);
+}
+
+export function raciocinioSoDoModeloNoTurno(messages: BaseMessage[], modelo: string): BaseMessage[] {
+  const inicioDoTurno = messages.map((m) => m.getType()).lastIndexOf('human');
+  return messages.map((m, i) => (i > inicioDoTurno && foiGeradaPor(m, modelo) ? m : semRaciocinioParaPlanoB([m])[0]!));
+}
+
 /**
  * `cache_control` (e o `ttl` dentro dele) é marca de prompt caching da Anthropic: o prompt do sistema sai em blocos
  * `[{type:'text', text, cache_control}]` e a conversa pode levar a marca no último bloco. O conversor do ChatOpenAI repassa

@@ -31,6 +31,7 @@ import {
   type PassoDaConversa,
   type SinaisDaConversa,
 } from './qualificacao-por-sinal.js';
+import { mornoDoCodigoPodeSubir, PASSO_PELO_CODIGO } from './marca-da-qualificacao.js';
 import { anotarNoRastro, avaliarLead, PASSO_SECO_ACEITA, PASSO_SECO_SEGURA, PASSO_SEGUROU, reguaQuenteEstado } from './regua-quente-leitura.js';
 import { sexoPeloNome } from './sexo-pelo-nome.js';
 import { agoraLocalISO, consultaNoPassado } from '../agent/consulta-que-passou.js';
@@ -256,8 +257,9 @@ export async function preencherDaUnidade(
         conta: 'qualificacao' | 'sexo',
         /** o que vai pro log: sem dado pessoal (o `porque` do sexo cita o primeiro nome do paciente) */
         porqueNoLog: string = porque,
+        porCima = false,
       ) => {
-        if (valorDe(regra.kommoFieldId) !== null) {
+        if (!porCima && valorDe(regra.kommoFieldId) !== null) {
           base.jaTinha++;
           return;
         }
@@ -299,7 +301,11 @@ export async function preencherDaUnidade(
             if (!v.quente && regua === 'ligado') c = { temperatura: 'Morno', porque: v.porque };
           }
         }
-        await escrever(regraQualif, c.temperatura, c.porque, 'qualificacao');
+        // o «Morno» que o código pôs cedo (chave de janeiro) não pode esconder a consulta marcada pela recepção
+        const subir =
+          alvo.temConsultaMarcada && /^\s*morno/i.test(valorDe(regraQualif.kommoFieldId) ?? '') && (await mornoDoCodigoPodeSubir(unit.id, alvo.leadId));
+        await escrever(regraQualif, c.temperatura, c.porque, 'qualificacao', c.porque, subir);
+        if (subir && !simular) await anotarNoRastro(unit, alvo.leadId, `${PASSO_PELO_CODIGO}: Quente (consulta marcada na franquia)`);
         // só depois de o Kommo aceitar: escrita que falha não repete o passo a cada rodada
         if (anotar && !simular) await anotarNoRastro(unit, alvo.leadId, anotar);
       }
