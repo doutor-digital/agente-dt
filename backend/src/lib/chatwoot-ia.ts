@@ -33,6 +33,7 @@ import { ultimaSaidaDaConversa, type UltimaSaida } from './chatwoot-trava-horari
 import { aplicarEtiqueta, eventoDeEtiqueta, portasDaPonte, type PortasDaPonte } from './chatwoot-etiquetas.js';
 import { regraDaEquipe } from './equipe-entrou.js';
 import { herdarPausaDoContato, pausaDoContatoLigada, pausarPorHeranca, portaDaPausaEmFila } from './chatwoot-pausa-do-contato.js';
+import { ecoAutomaticoLigado, ecoEhAutomatico, devoEscreverANota, NOTA_ECO_AUTOMATICO } from './chatwoot-eco-automatico.js';
 import { ETIQUETA_PAUSA, eventoDePausa, eventoDeReativacao, opcoesDaPausaDoAviso, robosDaConta, pausar, portaDaPausaDoChatwoot, reativar, comVoltaPorAnuncio, reativarPorAnuncioNovo, resolverFicaComAEquipe, type PortaDaPausa } from './chatwoot-pausa.js';
 import { aplicarResolucao, eventoDeResolucao, portasDoResolver, type PortasDoResolver } from './chatwoot-resolver.js';
 import { aplicarReferralDoKapso, mensagemParaConsultar, type ReferralDoKapso } from './kapso-referral.js';
@@ -1777,6 +1778,16 @@ export function eventoChatwootHandler(req: Request, res: Response): void {
         // a Sofia/régua saem, numa conta própria (Imperatriz 61, Trauma 22), pelo usuário CONECTOR daquela conta, que não é o 2: mensagem dele NÃO é gente respondendo
         // (senão a Sofia se pausa sozinha na 1ª resposta). O conector sai do cache de 1 h; só consulta quando o autor é «pessoa».
         if (pausa.autor.tipo === 'pessoa' && (await robosDaConta(e.ctx)).has(pausa.autor.id)) return;
+        // o eco da mensagem de boas-vindas/ausência que o APLICATIVO do celular manda sozinho não é a equipe respondendo: não pausa, não abre, não muda ninguém (chatwoot-eco-automatico.ts)
+        if (pausa.eco && ecoAutomaticoLigado() && (await ecoEhAutomatico({ ...pausa.eco, conversa: pausa.conversa }, async (c) => {
+          const r = (await chamar(e.ctx, 'GET', `conversations/${c}/messages`)) as { payload?: unknown[] } | null;
+          if (!Array.isArray(r?.payload)) throw new Error('mensagens ilegíveis');
+          return r.payload;
+        }))) {
+          logger.info({ conversa: pausa.conversa, caixa: pausa.eco.caixa }, 'chatwoot-pausa: eco automático do celular (boas-vindas/ausência) — não pausa');
+          if (!opcoesDaPausaDoAviso(req.body).semNota && devoEscreverANota(pausa.conversa)) await e.pausa.nota(pausa.conversa, NOTA_ECO_AUTOMATICO).catch(() => undefined);
+          return;
+        }
         const falhou = (o: string) => (err: unknown) => logger.warn({ err: String(err), conversa: pausa.conversa }, `chatwoot-pausa: não consegui ${o}`);
         await pausar(pausa.conversa, pausa.autor, e.pausa, { ...opcoesDaPausaDoAviso(req.body), ficaAteDevolver: regraDaEquipe(pausa.slug) === 'fica' }).catch(falhou('pausar'));
         // cada passo é independente: pausar falhar (atribuição, nota) não deixa a conversa em «Pendentes» nem com «Sofia atendendo»
